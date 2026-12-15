@@ -28,3 +28,6 @@ jobs:
 
       - name: TypeScript check
         run: npx tsc --noEmit
+
+      - name: Guardrail tests
+        run: node --test tests/*.test.mjs
