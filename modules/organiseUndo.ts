@@ -24,6 +24,10 @@
 import RNFS from 'react-native-fs';
 import { moveFileStream } from 'file-reader';
 import { organiseText } from './i18n/organiseText';
+import { recordActivity, fileNameFrom, readableFolder } from './activityLog';
+
+/** Activity log source for the organiser. Brand name: not translated. */
+export const ORGANISE_SOURCE = 'JARVIS';
 
 /** One file that moved, as absolute paths. */
 export type UndoMove = {
@@ -39,6 +43,8 @@ export type UndoRecord = {
   moves: UndoMove[];
   /** Absolute paths of folders this organisation created. */
   createdFolders: string[];
+  /** Activity log source, so the undo is logged under the same name. */
+  source?: string;
 };
 
 export type UndoResult = {
@@ -52,6 +58,29 @@ export type UndoResult = {
 const RECORD_PATH = `${RNFS.DocumentDirectoryPath}/jarvis-organise-undo.json`;
 
 /**
+ * Log a set of moves as one Activity log entry, each file listed inside.
+ * The heading names the folder only when every file went to the same one.
+ */
+export async function logMoves(moves: UndoMove[], source: string): Promise<void> {
+  if (!moves.length) return;
+  const items = moves.map(move => ({
+    name: fileNameFrom(move.to),
+    from: readableFolder(move.from),
+    to: readableFolder(move.to),
+  }));
+  const destinations = new Set(items.map(item => item.to));
+  await recordActivity({
+    action: 'moved',
+    name: items[0].name,
+    from: items.length === 1 ? items[0].from : undefined,
+    to: destinations.size === 1 ? items[0].to : undefined,
+    count: items.length,
+    source,
+    items,
+  });
+}
+
+/**
  * Remember one completed organisation. Replaces any previous record.
  *
  * Returns false when there is nothing worth remembering, so the caller can
@@ -61,6 +90,7 @@ export async function recordOrganisation(
   base: string,
   moves: UndoMove[],
   createdFolders: string[],
+  source: string = ORGANISE_SOURCE,
 ): Promise<boolean> {
   const safeMoves = (moves || []).filter(
     move => move && move.from && move.to && move.from !== move.to,
@@ -79,6 +109,7 @@ export async function recordOrganisation(
     base,
     moves: safeMoves,
     createdFolders: safeFolders,
+    source,
   };
 
   try {
@@ -115,6 +146,7 @@ export async function loadOrganisation(): Promise<UndoRecord | null> {
       createdFolders: Array.isArray(record.createdFolders)
         ? record.createdFolders.filter(name => typeof name === 'string')
         : [],
+      source: typeof record.source === 'string' ? record.source : ORGANISE_SOURCE,
     };
   } catch (error) {
     console.warn('[AskFiles] could not read undo record:', error);
@@ -179,6 +211,7 @@ export async function undoOrganisation(): Promise<UndoResult> {
   let skipped = 0;
   let failed = 0;
   let removedFolders = 0;
+  const movedBack: UndoMove[] = [];
 
   // Opposite order to execution, so nothing lands in a folder that is
   // about to be removed.
@@ -198,6 +231,7 @@ export async function undoOrganisation(): Promise<UndoResult> {
       }
 
       await moveFileStream(`file://${move.to}`, move.from);
+      movedBack.push({ from: move.to, to: move.from });
       restored += 1;
     } catch (error) {
       console.warn('[AskFiles] undo move failed:', error);
@@ -223,6 +257,10 @@ export async function undoOrganisation(): Promise<UndoResult> {
   }
 
   await clearOrganisation();
+
+  // The undo is a move too: logged, so the Activity log shows the files
+  // went back as well as where they had gone.
+  await logMoves(movedBack, record.source || ORGANISE_SOURCE);
 
   const counts = { restored, skipped, failed, removedFolders };
 

@@ -12,7 +12,7 @@ import {
   JarvisFolderItem,
   JarvisOrganisationPlan,
 } from '@/modules/jarvis';
-import { recordOrganisation, undoOrganisation, UndoMove, clearOrganisation } from '@/modules/organiseUndo';
+import { recordOrganisation, undoOrganisation, UndoMove, clearOrganisation, logMoves, ORGANISE_SOURCE } from '@/modules/organiseUndo';
 import { useTheme } from '@/hooks/useTheme';
 import { useLanguage } from '@/modules/appLanguage';
 import { commonText } from '@/modules/i18n/common';
@@ -226,6 +226,9 @@ export default function JarvisOrganiseButton({
         failedFolders > 0 ? to.prepFailedN(failedFolders) : '',
         failed > 0 ? to.failedN(failed) : '',
       ].filter(Boolean).join(' ');
+
+      // Logged whether or not the undo record could be saved: the files moved.
+      await logMoves(undoMoves, ORGANISE_SOURCE);
 
       const recorded = await recordOrganisation(
         basePath(currentPath),
