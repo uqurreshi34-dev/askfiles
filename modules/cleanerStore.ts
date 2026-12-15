@@ -7,6 +7,7 @@
 import { scanCleanup, CleanupGroup, CleanupGroupId } from '@/modules/media-store';
 import { formatSize } from '@/utils/files';
 import { readableFolder } from '@/modules/activityLog';
+import type { Candidate } from '@/modules/aiPlan';
 
 let groups: CleanupGroup[] | null = null;
 const listeners = new Set<() => void>();
@@ -127,6 +128,28 @@ export function cleanerGroupsForQuestion(question: string, list: CleanupGroup[] 
   // A general clean-up question: the biggest groups (the list is largest first).
   if (!picked.length && has('clean')) list.forEach(g => add(g.id));
   return picked.slice(0, 3);
+}
+
+/**
+ * The files an Ask AI plan may act on: the Cleaner groups the instruction
+ * names, or every group when it names none. Taken in turns from each group,
+ * largest first, so one huge group cannot crowd out the rest. One pass,
+ * capped: never more than `cap` files are looked at.
+ */
+export function cleanerCandidates(question: string, list: CleanupGroup[] | null = groups, cap = 300): Candidate[] {
+  if (!list || !list.length) return [];
+  const ids = new Set<string>(cleanerGroupsForQuestion(question, list));
+  const chosen = ids.size ? list.filter(g => ids.has(g.id)) : list;
+  const out: Candidate[] = [];
+  const longest = chosen.reduce((m, g) => Math.max(m, g.files.length), 0);
+  for (let i = 0; i < longest && out.length < cap; i++) {
+    for (const g of chosen) {
+      const f = g.files[i];
+      if (f) out.push({ uri: f.uri, name: f.name, size: formatSize(f.size) });
+      if (out.length >= cap) break;
+    }
+  }
+  return out;
 }
 
 /** Drop files that were cleaned, keeping each group's totals right. */

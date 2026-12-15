@@ -55,8 +55,11 @@ import { FREE_QUESTIONS, PRO_EXAMPLES, isFreeQuestion, STILL_READING } from '@/m
 import { recentActivity } from '@/modules/activityLog';
 import { storageChange } from '@/modules/storageTrend';
 import { arSpacing, arLs } from '@/utils/arabicText';
-import { ensureCleanerScan, isCleanerQuestion, CLEANER_PENDING, cleanerAiContext, splitCleanerTags, cleanerGroupsForQuestion, cleanerGroup, subscribeCleaner } from '@/modules/cleanerStore';
+import { ensureCleanerScan, isCleanerQuestion, CLEANER_PENDING, cleanerAiContext, splitCleanerTags, cleanerGroupsForQuestion, cleanerGroup, subscribeCleaner, cleanerCandidates } from '@/modules/cleanerStore';
 import { cleanerText } from '@/modules/i18n/cleanerText';
+import { buildPlanFiles, checkPlan, isActionRequest, CheckedPlan } from '@/modules/aiPlan';
+import { aiPlanText } from '@/modules/i18n/aiPlanText';
+import AiPlanCard from '@/components/AiPlanCard';
 
 type Mode = 'search' | 'ask' | 'smart';
 
@@ -71,6 +74,11 @@ const SUGGESTIONS = [
   'Should I free up some space?',
   'What can I clean up?',
 ];
+
+// Tells the model this app version can plan moves and Trash for Cleaner
+// files. The backend only mentions the ability when this line is present, so
+// older app versions never hear about something they cannot do.
+const PLAN_CAPABILITY = 'App capability: the user can ask AskFiles AI to move the Cleaner files or send them to Trash, for example "Move my old screenshots into a folder called Old screenshots". AskFiles shows the plan and nothing changes until the user approves it.';
 
 function buildContext(
   storageInfo: any,
@@ -104,7 +112,7 @@ export default function SearchScreen() {
   const [query, setQuery] = useState('');
   const [aiQuery, setAiQuery] = useState('');
   const { results, setResults, searching, search, removeResult } = useSearch();
-  const { answer, thinking, cooldown, ask, reset } = useAskAI();
+  const { answer, thinking, cooldown, ask, askPlan, reset } = useAskAI();
   const [localAnswer, setLocalAnswer] = useState('');
   // The question behind the current answer, for the Cleaner buttons under it.
   const [askedQuestion, setAskedQuestion] = useState('');
@@ -112,6 +120,8 @@ export default function SearchScreen() {
   // True while a Pro question waits for the Cleaner's findings, before the
   // request is sent; shown like thinking, and blocks a second tap.
   const [preparing, setPreparing] = useState(false);
+  // A checked Ask AI plan waiting for approval, shown under the answer.
+  const [plan, setPlan] = useState<CheckedPlan | null>(null);
   const router = useRouter();
   const lang = useLanguage();
   const tc = commonText(lang);
@@ -596,6 +606,16 @@ export default function SearchScreen() {
       return;
     }
 
+    setPlan(null);
+
+    // An instruction ('bin every APK') asks for a plan, never a normal answer.
+    // The plan is checked on the phone and nothing runs until it is approved.
+    if (!free && isActionRequest(q)) {
+      setLocalAnswer('');
+      await handlePlan(q);
+      return;
+    }
+
     // Clear first. The answer box renders localAnswer || answer, so a
     // previous local answer would otherwise show while a new question is
     // still in flight -- or for ever, if that question fails.
@@ -650,9 +670,32 @@ export default function SearchScreen() {
     const cleanerLines = cleanerAiContext(cleaner)
       || (aboutCleaner ? CLEANER_PENDING : '');
     const context = buildContext(storageInfo, fileCounts, folderSizes, largestFiles)
-      + (cleanerLines ? `\n${cleanerLines}` : '');
+      + (cleanerLines ? `\n${cleanerLines}` : '')
+      + `\n${PLAN_CAPABILITY}`;
     setAskedQuestion(q);
     await ask(q, context);
+  }
+
+  async function handlePlan(q: string) {
+    if (preparing) return;
+    setAskedQuestion('');
+    setPreparing(true);
+    let groups: Awaited<ReturnType<typeof ensureCleanerScan>> | null = null;
+    try {
+      groups = await Promise.race([
+        ensureCleanerScan().catch(() => null),
+        new Promise<null>(resolve => setTimeout(() => resolve(null), 6000)),
+      ]);
+    } finally {
+      setPreparing(false);
+    }
+    const { files, byId } = buildPlanFiles(cleanerCandidates(q, groups));
+    if (!files.length) {
+      setLocalAnswer(aiPlanText(lang).noFiles);
+      return;
+    }
+    const raw = await askPlan(q, files);
+    if (raw) setPlan(checkPlan(raw, byId));
   }
 
   async function openFile(name: string, uri: string) {
@@ -694,6 +737,7 @@ export default function SearchScreen() {
     setAiQuery('');
     setLocalAnswer('');
     setAskedQuestion('');
+    setPlan(null);
     reset();
   }
 
@@ -1098,7 +1142,15 @@ export default function SearchScreen() {
                 </View>
                 <Text style={[styles.answerText, { color: colors.textPrimary }]}>{localAnswer || aiReply.text}</Text>
               </View>
-              {!localAnswer && cleanerLinks.map(g => (
+              {!localAnswer && plan && (
+                <AiPlanCard
+                  plan={plan}
+                  canApprove={false}
+                  onApprove={() => {}}
+                  onCancel={() => setPlan(null)}
+                />
+              )}
+              {!localAnswer && !plan && cleanerLinks.map(g => (
                 <TouchableOpacity
                   key={g.id}
                   style={[styles.cleanerLink, { backgroundColor: colors.amberTint }]}

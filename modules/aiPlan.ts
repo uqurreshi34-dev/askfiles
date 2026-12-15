@@ -47,8 +47,8 @@ export type Candidate = {
 export type PlanFile = { id: string; name: string; folder: string; size: string };
 
 export type SafeAction =
-  | { action: 'move'; id: string; uri: string; name: string; destinationDir: string; folder: string }
-  | { action: 'trash'; id: string; uri: string; name: string };
+  | { action: 'move'; id: string; uri: string; name: string; from: string; destinationDir: string; folder: string }
+  | { action: 'trash'; id: string; uri: string; name: string; from: string };
 
 export type CheckedPlan = { summary: string; actions: SafeAction[]; dropped: number };
 
@@ -176,7 +176,7 @@ export function checkPlan(
       continue;
     }
     if (a.action === 'trash') {
-      actions.push({ action: 'trash', id, uri: file.uri, name: file.name });
+      actions.push({ action: 'trash', id, uri: file.uri, name: file.name, from: readableFolderOf(file.path) });
     } else if (a.action === 'move') {
       const dir = destinationFor(a.folder, file.path);
       const current = file.path.slice(0, file.path.lastIndexOf('/'));
@@ -185,7 +185,7 @@ export function checkPlan(
         continue;
       }
       actions.push({
-        action: 'move', id, uri: file.uri, name: file.name,
+        action: 'move', id, uri: file.uri, name: file.name, from: readableFolderOf(file.path),
         destinationDir: dir, folder: readableFolderOf(`${dir}/${file.name}`),
       });
     } else {
@@ -196,4 +196,33 @@ export function checkPlan(
   }
 
   return { summary, actions, dropped };
+}
+
+// ── Telling an instruction from a question ─────────────────────────────────
+
+const ACTION_EN = /\b(move|put|bin|trash|delete|remove|get rid of|send)\b/i;
+const ACTION_WORDS = [
+  // Arabic: move, put, delete, wipe, remove, get rid of, throw, (to the) trash
+  'انقل', 'ضع', 'احذف', 'امسح', 'أزل', 'تخلص', 'ارم', 'المهملات',
+  // Hindi: move, take to, put, delete, remove, erase, trash
+  'मूव', 'ले जा', 'डाल', 'डिलीट', 'हटा', 'मिटा', 'ट्रैश',
+];
+const QUESTION_EN = /^\s*(what|which|how|why|should|where|when|is|are|does|did|do i)\b/i;
+const QUESTION_WORDS = [
+  'ما ', 'ماذا', 'كم ', 'كيف', 'لماذا', 'هل يجب', 'أين', 'متى', 'أي ',
+  'क्या मुझे', 'कितन', 'कौन', 'कैसे', 'क्यों', 'कहाँ',
+];
+
+/**
+ * True when the user is asking AskFiles to DO something to files ("move my
+ * old screenshots into Old"), not asking about them ("should I delete my
+ * APKs?"). A question still gets a normal answer; only an instruction asks
+ * for a plan, and a plan still needs the user's approval.
+ */
+export function isActionRequest(text: string): boolean {
+  const q = text.trim();
+  if (!q) return false;
+  const lower = q.toLowerCase();
+  if (QUESTION_EN.test(q) || QUESTION_WORDS.some(w => lower.startsWith(w))) return false;
+  return ACTION_EN.test(q) || ACTION_WORDS.some(w => lower.includes(w));
 }

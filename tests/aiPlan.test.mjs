@@ -76,9 +76,9 @@ test('a good plan passes and becomes engine-ready', () => {
   assert.equal(out.dropped, 0);
   assert.deepEqual(out.actions[0], {
     action: 'move', id: 'f1', uri: candidates[0].uri, name: 'Screenshot_1.png',
-    destinationDir: `${IN}/Pictures/Old`, folder: 'Internal storage/Pictures/Old',
+    from: 'Internal storage/Pictures/Screenshots', destinationDir: `${IN}/Pictures/Old`, folder: 'Internal storage/Pictures/Old',
   });
-  assert.deepEqual(out.actions[1], { action: 'trash', id: 'f2', uri: candidates[1].uri, name: 'setup.apk' });
+  assert.deepEqual(out.actions[1], { action: 'trash', id: 'f2', uri: candidates[1].uri, name: 'setup.apk', from: 'Internal storage/Download' });
 });
 
 test('tricky plans only ever shrink', () => {
@@ -114,4 +114,18 @@ test('the action cap holds, and large plans stay fast', () => {
   assert.equal(out.actions.length, MAX_ACTIONS);
   assert.equal(out.dropped, MAX_FILES - MAX_ACTIONS);
   assert.ok(performance.now() - started < 50);
+});
+
+test('instructions are told apart from questions, in all three languages', async () => {
+  const { isActionRequest } = await import('../modules/aiPlan.ts');
+  for (const yes of ['Move my old screenshots into a folder called Old', 'bin every APK in Downloads',
+    'Can you put my WhatsApp videos in Old videos?', 'انقل لقطات الشاشة القديمة إلى مجلد قديم',
+    'احذف ملفات APK', 'पुराने स्क्रीनशॉट Old फ़ोल्डर में मूव करो', 'सारी APK फ़ाइलें हटा दो']) {
+    assert.equal(isActionRequest(yes), true, yes);
+  }
+  for (const no of ['What can I clean up?', 'Should I delete my APKs?', 'How do I remove old downloads?',
+    'How much space do my WhatsApp videos take?', 'ما الذي يمكنني تنظيفه؟', 'هل يجب أن أحذف ملفات APK؟',
+    'क्या मुझे APK फ़ाइलें हटानी चाहिए?', 'कितनी जगह बची है?', '']) {
+    assert.equal(isActionRequest(no), false, no);
+  }
 });

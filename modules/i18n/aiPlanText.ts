@@ -1,0 +1,79 @@
+/**
+ * The Ask AI plan card: the files a plan would move or send to Trash.
+ *
+ * Counts: Arabic has 1, 2 (dual), 3-10 and 11+; Hindi verbs change for 1
+ * versus more. Folder and file names are shown exactly as they are.
+ */
+import { AppLang } from '../appLanguage';
+
+const ar = (n: number, one: string, two: string, few: string, many: string) =>
+  n === 1 ? one : n === 2 ? two : n >= 3 && n <= 10 ? few : many;
+
+export type AiPlanText = {
+  /** Heading: what the plan does, e.g. 'Move 5 files · 2 to Trash'. */
+  heading: (moves: number, trash: number) => string;
+  toTrash: string;
+  note: string;
+  approve: string;
+  cancel: string;
+  showAll: (n: number) => string;
+  showLess: string;
+  /** Shown when the plan reached the per-plan limit. */
+  capped: (n: number) => string;
+  dropped: (n: number) => string;
+  nothingToDo: string;
+  /** No files to offer: says what plans can act on for now. */
+  noFiles: string;
+};
+
+const TEXT: Record<AppLang, AiPlanText> = {
+  en: {
+    heading: (m, t) => [
+      m ? `Move ${m === 1 ? '1 file' : `${m} files`}` : '',
+      t ? `${t === 1 ? '1 file' : `${t} files`} to Trash` : '',
+    ].filter(Boolean).join(' · '),
+    toTrash: 'Trash',
+    note: 'Nothing changes until you approve. You can undo it afterwards.',
+    approve: 'Approve', cancel: 'Cancel',
+    showAll: n => `Show all ${n}`,
+    showLess: 'Show less',
+    capped: n => `A plan covers at most ${n} files at a time. Approve this one, then ask again for the rest.`,
+    dropped: n => `${n === 1 ? '1 suggestion was' : `${n} suggestions were`} left out to keep your files safe.`,
+    nothingToDo: 'There is nothing to approve for this request.',
+    noFiles: 'For now, Ask AI can move or bin the files the Cleaner finds: WhatsApp and Telegram media, APKs, old downloads and old screenshots. None were found for this request.',
+  },
+  ar: {
+    heading: (m, t) => [
+      m ? `نقل ${ar(m, 'ملف واحد', 'ملفين', `${m} ملفات`, `${m} ملفاً`)}` : '',
+      t ? `${ar(t, 'ملف واحد', 'ملفان', `${t} ملفات`, `${t} ملفاً`)} إلى المهملات` : '',
+    ].filter(Boolean).join(' · '),
+    toTrash: 'المهملات',
+    note: 'لن يتغير شيء حتى توافق. ويمكنك التراجع بعد ذلك.',
+    approve: 'موافقة', cancel: 'إلغاء',
+    showAll: n => `عرض الكل (${n})`,
+    showLess: 'عرض أقل',
+    capped: n => `تشمل الخطة ${n} ملف كحد أقصى في كل مرة. وافق على هذه الخطة ثم اطلب الباقي.`,
+    dropped: n => `${ar(n, 'استُبعد اقتراح واحد', 'استُبعد اقتراحان', `استُبعدت ${n} اقتراحات`, `استُبعد ${n} اقتراحاً`)} للحفاظ على أمان ملفاتك.`,
+    nothingToDo: 'لا يوجد ما تتم الموافقة عليه لهذا الطلب.',
+    noFiles: 'حالياً يمكن لـ «اسأل الذكاء الاصطناعي» نقل الملفات التي يجدها المنظّف أو إرسالها إلى المهملات: وسائط WhatsApp وTelegram وملفات APK والتنزيلات القديمة ولقطات الشاشة القديمة. لم يُعثر على أي منها لهذا الطلب.',
+  },
+  hi: {
+    heading: (m, t) => [
+      m ? (m === 1 ? '1 फ़ाइल मूव होगी' : `${m} फ़ाइलें मूव होंगी`) : '',
+      t ? `${t === 1 ? '1 फ़ाइल ट्रैश में जाएगी' : `${t} फ़ाइलें ट्रैश में जाएँगी`}` : '',
+    ].filter(Boolean).join(' · '),
+    toTrash: 'ट्रैश',
+    note: 'आपकी मंज़ूरी के बिना कुछ नहीं बदलेगा। बाद में आप इसे पहले जैसा कर सकते हैं।',
+    approve: 'मंज़ूर करें', cancel: 'रद्द करें',
+    showAll: n => `सभी ${n} देखें`,
+    showLess: 'कम दिखाएँ',
+    capped: n => `एक प्लान में एक बार में ज़्यादा से ज़्यादा ${n} फ़ाइलें होती हैं। इसे मंज़ूर करें, फिर बाकी के लिए दोबारा पूछें।`,
+    dropped: n => `आपकी फ़ाइलों की सुरक्षा के लिए ${n === 1 ? '1 सुझाव हटाया गया' : `${n} सुझाव हटाए गए`}।`,
+    nothingToDo: 'इस अनुरोध के लिए मंज़ूर करने को कुछ नहीं है।',
+    noFiles: 'अभी AI से पूछें क्लीनर को मिलने वाली फ़ाइलों को ही मूव कर सकता है या ट्रैश में भेज सकता है: WhatsApp और Telegram मीडिया, APK, पुराने डाउनलोड और पुराने स्क्रीनशॉट। इस अनुरोध के लिए ऐसी कोई फ़ाइल नहीं मिली।',
+  },
+};
+
+export function aiPlanText(lang: AppLang): AiPlanText {
+  return TEXT[lang] ?? TEXT.en;
+}

@@ -1,6 +1,7 @@
 import { useState, useRef } from 'react';
 import { getLanguage } from '@/modules/appLanguage';
 import { searchText } from '@/modules/i18n/searchText';
+import type { PlanFile } from '@/modules/aiPlan';
 
 const BACKEND_URL = 'https://askfiles-backend.onrender.com';
 const API_KEY = process.env.EXPO_PUBLIC_ASKFILES_API_KEY ?? '';
@@ -64,5 +65,51 @@ export function useAskAI() {
     }
   }
 
-  return { answer, thinking, cooldown, ask, reset };
+  /**
+   * Ask for a plan of file actions. Shares ask()'s one-at-a-time guard and
+   * 10-second cooldown. The plan's summary becomes the answer text; the plan
+   * itself is returned unchecked -- the caller must pass it through
+   * checkPlan (modules/aiPlan) before showing or running anything.
+   */
+  async function askPlan(instruction: string, files: PlanFile[]): Promise<unknown | null> {
+    if (askingRef.current) return null;
+    const now = Date.now();
+    if (now - lastAskTime.current < 10000) return null;
+    lastAskTime.current = now;
+    askingRef.current = true;
+    setThinking(true);
+    setAnswer('');
+    setCooldown(10);
+    const interval = setInterval(() => {
+      setCooldown(prev => {
+        if (prev <= 1) { clearInterval(interval); return 0; }
+        return prev - 1;
+      });
+    }, 1000);
+    const language = getLanguage();
+    const t = searchText(language);
+    try {
+      const response = await fetch(`${BACKEND_URL}/api/ask-ai/plan/`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-API-Key': API_KEY },
+        body: JSON.stringify({ instruction, files, language }),
+      });
+      const data = await response.json();
+      if (data.error || !data.plan) {
+        setAnswer(language === 'en' && data.error ? `Error: ${data.error}` : response.status === 429 ? t.aiBusy : t.aiUnavailable);
+        return null;
+      }
+      const summary = typeof data.plan.summary === 'string' ? data.plan.summary : '';
+      setAnswer(summary || t.aiNoAnswer);
+      return data.plan;
+    } catch {
+      setAnswer(t.aiOffline);
+      return null;
+    } finally {
+      setThinking(false);
+      askingRef.current = false;
+    }
+  }
+
+  return { answer, thinking, cooldown, ask, askPlan, reset };
 }
