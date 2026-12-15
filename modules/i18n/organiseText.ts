@@ -43,7 +43,9 @@ const TEXT: Record<AppLang, OrganiseText> = {
     intoFolder: (n, f) => `${n} into ${f}`,
     create: f => `Create: ${f}`,
     movedN: n => `Moved ${n} item${s(n)}.`, noneMoved: 'No items moved.',
-    createdN: n => `Created ${n} folder${s(n)}.`, skippedN: n => `Skipped ${n}.`,
+    createdN: n => `Created ${n} folder${s(n)}.`, skippedN: n => n === 1
+      ? 'Skipped 1: an item with the same name is already in the folder.'
+      : `Skipped ${n}: items with the same names are already in the folder.`,
     prepFailedN: n => `Could not prepare ${n} destination folder${s(n)}.`, failedN: n => `Failed ${n}.`,
     toFolder: (n, f) => `${n} to ${f}`,
     and: 'and',
@@ -64,7 +66,7 @@ const TEXT: Record<AppLang, OrganiseText> = {
     intoFolder: (n, f) => `${n} إلى ${f}`,
     create: f => `إنشاء: ${f}`,
     movedN: n => `تم نقل ${D(n, 'عنصر', 'عناصر', 'عنصرين')}.`, noneMoved: 'لم يتم نقل أي عنصر.',
-    createdN: n => `تم إنشاء ${D(n, 'مجلد', 'مجلدات', 'مجلدين')}.`, skippedN: n => `تم تخطي ${n}.`,
+    createdN: n => `تم إنشاء ${D(n, 'مجلد', 'مجلدات', 'مجلدين')}.`, skippedN: n => `تم تخطي ${D(n, 'عنصر', 'عناصر', 'عنصرين')} لوجود ${n === 1 ? 'عنصر بالاسم نفسه' : 'عناصر بالأسماء نفسها'} في المجلد.`,
     prepFailedN: n => `تعذّر تجهيز ${D(n, 'مجلد وجهة', 'مجلدات وجهة', 'مجلدَي وجهة')}.`, failedN: n => `فشل ${n}.`,
     toFolder: (n, f) => `${n} إلى ${f}`,
     and: 'و',
@@ -85,7 +87,9 @@ const TEXT: Record<AppLang, OrganiseText> = {
     intoFolder: (n, f) => `${n} → ${f}`,
     create: f => `बनाएँ: ${f}`,
     movedN: n => `${n} ${H(n, 'आइटम', 'आइटम')} मूव किए।`, noneMoved: 'कोई आइटम मूव नहीं हुआ।',
-    createdN: n => `${n} फ़ोल्डर ${H(n, 'बनाया', 'बनाए')}।`, skippedN: n => `${n} ${H(n, 'छोड़ा गया', 'छोड़े गए')}।`,
+    createdN: n => `${n} फ़ोल्डर ${H(n, 'बनाया', 'बनाए')}।`, skippedN: n => n === 1
+      ? '1 आइटम छोड़ा गया, क्योंकि उसी नाम की फ़ाइल फ़ोल्डर में पहले से है।'
+      : `${n} आइटम छोड़े गए, क्योंकि उन्हीं नामों की फ़ाइलें फ़ोल्डर में पहले से हैं।`,
     prepFailedN: n => `${n} डेस्टिनेशन फ़ोल्डर तैयार नहीं हो ${H(n, 'सका', 'सके')}।`, failedN: n => `${n} नहीं हो ${H(n, 'सका', 'सके')}।`,
     toFolder: (n, f) => `${n} → ${f}`,
     and: 'और',
