@@ -150,8 +150,13 @@ class FileReaderModule : Module() {
     AsyncFunction("batchRename") { items: List<Map<String, String>> ->
       val results = mutableListOf<Map<String, Any>>()
       for (item in items) {
-          val src = item["src"] ?: continue
-          val dst = item["dst"] ?: continue
+          // Every item gets a result, so results[i] always matches items[i].
+          val src = item["src"]
+          val dst = item["dst"]
+          if (src == null || dst == null) {
+              results.add(mapOf("src" to (src ?: ""), "dst" to (dst ?: ""), "success" to false, "error" to "Missing path"))
+              continue
+          }
           val srcFile = File(src)
           val dstFile = File(dst)
           try {
@@ -159,33 +164,58 @@ class FileReaderModule : Module() {
                   results.add(mapOf("src" to src, "dst" to dst, "success" to false, "error" to "Source not found"))
                   continue
               }
-              // Resolve collision: if dst exists, append _2, _3 etc
+              // The same file with different capitals ('img_1.jpg' to
+              // 'Img_1.jpg') is not a clash: shared storage sees one name.
+              val sameFile = dstFile.absolutePath.equals(srcFile.absolutePath, ignoreCase = true)
+              // A real clash takes 'name (1).ext', the same rule as the rest
+              // of the app. Nothing is ever renamed over another file.
+              // The name is claimed with createNewFile(), one filesystem step
+              // (create only if missing), so nothing can take it between the
+              // check and the rename; the rename then replaces our own empty
+              // placeholder.
               var finalDst = dstFile
-              if (finalDst.exists() && finalDst.absolutePath != srcFile.absolutePath) {
+              finalDst.parentFile?.mkdirs()
+              if (!sameFile) {
                   val nameNoExt = dstFile.nameWithoutExtension
                   val ext = dstFile.extension
-                  var counter = 2
-                  while (finalDst.exists()) {
-                      finalDst = File(dstFile.parent, if (ext.isNotEmpty()) "${nameNoExt}_$counter.$ext" else "${nameNoExt}_$counter")
+                  var counter = 1
+                  while (!finalDst.createNewFile()) {
+                      finalDst = File(dstFile.parent, if (ext.isNotEmpty()) "$nameNoExt ($counter).$ext" else "$nameNoExt ($counter)")
                       counter++
                   }
               }
-              finalDst.parentFile?.mkdirs()
-              var ok = srcFile.renameTo(finalDst)
-            if (!ok) {
-                // Cross-filesystem — fall back to copy + delete
-                try {
-                    srcFile.inputStream().use { input ->
-                        finalDst.outputStream().use { output ->
-                            input.copyTo(output, bufferSize = 65536)
-                        }
-                    }
-                    srcFile.delete()
-                    ok = true
-                } catch (e2: Exception) {
-                    ok = false
-                }
-            }
+              var ok: Boolean
+              if (sameFile && dstFile.absolutePath == srcFile.absolutePath) {
+                  ok = true // already called this
+              } else if (sameFile) {
+                  // Capitals only: through a hidden temporary name, and put
+                  // back if the second step fails.
+                  val temp = File(srcFile.parent, ".askfiles-rename-${System.nanoTime()}-${srcFile.name}")
+                  ok = srcFile.renameTo(temp)
+                  if (ok && !temp.renameTo(finalDst)) {
+                      temp.renameTo(srcFile)
+                      ok = false
+                  }
+              } else {
+                  ok = srcFile.renameTo(finalDst)
+                  if (!ok) {
+                      // Cross-filesystem: copy, then delete the original only
+                      // once the copy is complete.
+                      try {
+                          srcFile.inputStream().use { input ->
+                              finalDst.outputStream().use { output ->
+                                  input.copyTo(output, bufferSize = 65536)
+                              }
+                          }
+                          srcFile.delete()
+                          ok = true
+                      } catch (e2: Exception) {
+                          // A half-copied file is not a renamed file.
+                          finalDst.delete()
+                          ok = false
+                      }
+                  }
+              }
             if (ok) {
                 results.add(mapOf("src" to src, "dst" to finalDst.absolutePath, "success" to true))
             } else {

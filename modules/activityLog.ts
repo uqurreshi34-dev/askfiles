@@ -293,6 +293,32 @@ export async function recordActivity(entry: Omit<ActivityEntry, 'at'>): Promise<
   }
 }
 
+/**
+ * Log a batch rename as one entry (one per file would push the rest of the
+ * log out on a big batch). Names are the ones actually used on disk.
+ */
+export async function logRenames(
+  renames: { from: string; to: string }[],
+  folderPath: string,
+  source: string,
+): Promise<void> {
+  if (!renames.length) return;
+  const base = (p: string) => p.slice(p.lastIndexOf('/') + 1);
+  const to = readableFolder(folderPath.replace(/\/$/, '') + '/x');
+  if (renames.length === 1) {
+    await recordActivity({ action: 'renamed', name: base(renames[0].from), newName: base(renames[0].to), to, source });
+    return;
+  }
+  await recordActivity({
+    action: 'renamed',
+    name: base(renames[0].from),
+    count: renames.length,
+    to,
+    source,
+    items: renames.map(r => ({ name: `${base(r.from)} \u2192 ${base(r.to)}` })),
+  });
+}
+
 export async function clearActivity(): Promise<void> {
   if (flushTimer) {
     clearTimeout(flushTimer);

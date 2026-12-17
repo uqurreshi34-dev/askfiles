@@ -1,5 +1,5 @@
 import { copyFileStream, moveFileStream, addCopyProgressListener, shareFileViaWifi, WIFI_NO_NETWORK, checkDuplicates, batchRename, readTextPreview, readDocxPreview } from 'file-reader';
-import { recordActivity, readableFolder } from '@/modules/activityLog';
+import { recordActivity, readableFolder, logRenames } from '@/modules/activityLog';
 import { withKeptExtension, isCaseOnlyChange } from '@/modules/fileNames';
 import { renamePath } from '@/modules/renamePath';
 import React, { useState, useEffect, useRef, useMemo, useCallback } from 'react';
@@ -43,7 +43,7 @@ import VideoPlayerModal from '@/components/VideoPlayerModal';
 import FolderPickerModal from '@/components/FolderPickerModal';
 import FileDetailsModal from '@/components/FileDetailsModal';
 import { useBottomSheet } from '@/hooks/useBottomSheet';
-import { syncPathReferences } from '@/hooks/usePathSync';
+import { syncPathReferences, syncPathReferencesMany } from '@/hooks/usePathSync';
 import { useTags } from '@/hooks/useTags';
 import { recordOpen, getStats } from 'file-stats';
 import MovePill from '@/components/MovePill';
@@ -1193,23 +1193,25 @@ async function handleSsInfo() {
       const succeeded = results.filter(r => r.success).length;
       const failed = results.filter(r => !r.success).length;
 
-      // results[i] pairs with items[i], so only the ones that actually
-      // succeeded are recorded.
+      // results[i] pairs with items[i]. The native side may have used a
+      // different name (name (1).jpg on a clash), so everything below uses
+      // the name it reports, not the one asked for.
+      const renames: { from: string; to: string }[] = [];
+      const refs: { oldUri: string; newUri: string; newName: string }[] = [];
       for (let i = 0; i < results.length; i++) {
-        if (!results[i]?.success) continue;
-
-        await recordActivity({
-          action: 'renamed',
-          name: files[i].name,
-          newName: items[i].dst.slice(items[i].dst.lastIndexOf('/') + 1),
-          to: readableFolder(items[i].dst),
-          source: 'Categories',
-        });
+        const r = results[i];
+        if (!r?.success) continue;
+        renames.push({ from: r.src, to: r.dst });
+        const finalName = r.dst.slice(r.dst.lastIndexOf('/') + 1);
+        refs.push({ oldUri: files[i].uri, newUri: `file://${r.dst}`, newName: finalName });
+        // Old and new path, so the gallery shows no ghost of the old name.
+        scanFile(r.src).catch(() => {});
+        scanFile(r.dst).catch(() => {});
       }
-  
-      // Update items list for moved files
+      // Favourites and tags follow the files, in one pass.
+      await syncPathReferencesMany(refs);
+      await logRenames(renames, folderPath, 'Categories');
       if (succeeded > 0) {
-        await scanFile(folderPath).catch(() => {});
         setItems(prev => prev.filter(f => !selectedUris.has(f.uri)));
       }
   

@@ -55,6 +55,22 @@ export async function updateFavouritePath(oldUri: string, newUri: string, newNam
   save(updated);
 }
 
+
+/** Many renames or moves at once: one read, one lookup per item, one save. */
+export async function updateFavouritePathMany(changes: { oldUri: string; newUri: string; newName: string }[]) {
+  if (!changes.length) return;
+  const byOld = new Map(changes.map(c => [c.oldUri, c]));
+  const items = load();
+  let changed = false;
+  const updated = items.map(item => {
+    const c = byOld.get(item.uri);
+    if (!c) return item;
+    changed = true;
+    return { ...item, uri: c.newUri, name: c.newName };
+  });
+  if (changed) save(updated);
+}
+
 export async function cleanupBrokenFavourites() {
   const items = load();
   const valid: FavouriteItem[] = [];

@@ -36,7 +36,7 @@ import * as Haptics from 'expo-haptics';
 import { ExpoSpeechRecognitionModule, useSpeechRecognitionEvent } from 'expo-speech-recognition';
 import { useBookmarks, addBookmark, removeBookmark, isBookmarkedSync } from '@/hooks/useBookmarks';
 import { batchRename } from 'file-reader';
-import { recordActivity, readableFolder } from '@/modules/activityLog';
+import { recordActivity, readableFolder, logRenames } from '@/modules/activityLog';
 import { withKeptExtension, isCaseOnlyChange } from '@/modules/fileNames';
 import { renamePath } from '@/modules/renamePath';
 import { getMediaInfo } from 'media-store';
@@ -46,7 +46,7 @@ import { createPdfFromImages, addPdfProgressListener, extractPdfPages, mergePdfs
 import { extractTextFromImage } from '@/modules/scan-module';
 import * as Clipboard from 'expo-clipboard';
 import { extract7z } from 'archive-extractor'
-import { syncPathReferences } from '@/hooks/usePathSync';
+import { syncPathReferences, syncPathReferencesMany } from '@/hooks/usePathSync';
 import { useFileTags } from '@/hooks/useFileTags';
 import TagPickerModal from '@/components/TagPickerModal';
 import VideoPlayerModal from '@/components/VideoPlayerModal';
@@ -1041,23 +1041,26 @@ export default function BrowseScreen() {
       const succeeded = results.filter(r => r.success).length;
       const failed = results.filter(r => !r.success).length;
 
-      // results[i] pairs with items[i], so only successes are recorded.
+      // results[i] pairs with items[i]. The native side may have used a
+      // different name (name (1).jpg on a clash), so everything below uses
+      // the name it reports, not the one asked for.
+      const renames: { from: string; to: string }[] = [];
+      const refs: { oldUri: string; newUri: string; newName: string }[] = [];
       for (let i = 0; i < results.length; i++) {
-        if (!results[i]?.success) continue;
+        const r = results[i];
+        if (!r?.success) continue;
+        renames.push({ from: r.src, to: r.dst });
+        const finalName = r.dst.slice(r.dst.lastIndexOf('/') + 1);
+        refs.push({ oldUri: files[i].uri, newUri: `file://${r.dst}`, newName: finalName });
+        // Old and new path, so the gallery shows no ghost of the old name.
+        scanFile(r.src).catch(() => {});
+        scanFile(r.dst).catch(() => {});
+      }
+      // Favourites and tags follow the files, in one pass.
+      await syncPathReferencesMany(refs);
+      await logRenames(renames, folderPath, 'Browse');
 
-        await recordActivity({
-          action: 'renamed',
-          name: files[i].name,
-          newName: items[i].dst.slice(items[i].dst.lastIndexOf('/') + 1),
-          to: readableFolder(items[i].dst),
-          source: 'Browse',
-        });
-      }
-  
-      if (succeeded > 0) {
-        await scanFile(folderPath).catch(() => {});
-        loadDirectory(currentPath);
-      }
+      if (succeeded > 0) loadDirectory(currentPath);
   
       const sdVol = volumes.find(v => v.type === 'sdcard' && folderPath.includes(v.path));
       const friendlyPath = sdVol

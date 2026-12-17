@@ -1,5 +1,5 @@
-import { updateFavouritePath } from '@/hooks/useFavourites';
-import { updateFileTagsPath } from '@/hooks/useFileTags';
+import { updateFavouritePath, updateFavouritePathMany } from '@/hooks/useFavourites';
+import { updateFileTagsPath, updateFileTagsPathMany } from '@/hooks/useFileTags';
 
 // Call this once, right after a rename or move succeeds on disk, from any
 // screen (browse.tsx, category.tsx, search.tsx). It updates every piece of
@@ -14,5 +14,13 @@ export async function syncPathReferences(oldPath: string, newPath: string, newNa
   await Promise.all([
     updateFavouritePath(oldPath, newPath, newName),
     updateFileTagsPath(oldPath, newPath, newName),
+  ]);
+}
+
+/** The batch form: each store is read and saved once, not once per file. */
+export async function syncPathReferencesMany(changes: { oldUri: string; newUri: string; newName: string }[]) {
+  await Promise.all([
+    updateFavouritePathMany(changes),
+    updateFileTagsPathMany(changes),
   ]);
 }
