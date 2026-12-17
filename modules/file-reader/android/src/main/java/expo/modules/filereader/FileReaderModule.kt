@@ -204,7 +204,7 @@ class FileReaderModule : Module() {
         null
       } else {
         File(srcUri.removePrefix("file://").let {
-          try { java.net.URLDecoder.decode(it, "UTF-8") } catch (e: Exception) { it }
+          try { android.net.Uri.decode(it) } catch (e: Exception) { it }  // keeps '+'; see moveFileStream
         })
       }
       val totalBytes: Long = if (srcFile != null) {
@@ -259,13 +259,26 @@ class FileReaderModule : Module() {
       destPath
     }
 
-    AsyncFunction("moveFileStream") { srcUri: String, destPath: String ->
+    // overwrite: only true when the user chose Replace. Otherwise the move
+    // refuses to touch an existing file. The destination is claimed with
+    // createNewFile(), which the filesystem does in one step (create only if
+    // missing), so two moves can never both think a name is free -- the race
+    // that once let a batch move replace same-named files. Our own empty
+    // placeholder is then replaced by the rename, or filled by the copy.
+    AsyncFunction("moveFileStream") { srcUri: String, destPath: String, overwrite: Boolean ->
+      // Uri.decode, not URLDecoder: URLDecoder turns '+' into a space, so a
+      // file called 'C++ notes.pdf' could never be found to move.
       val srcPath = srcUri.removePrefix("file://").let {
-        try { java.net.URLDecoder.decode(it, "UTF-8") } catch (e: Exception) { it }
+        try { android.net.Uri.decode(it) } catch (e: Exception) { it }
       }
       val srcFile = File(srcPath)
       val destFile = File(destPath)
+      if (!srcFile.isFile) throw Exception("SOURCE_MISSING: $srcPath")
       destFile.parentFile?.mkdirs()
+
+      if (!overwrite && !destFile.createNewFile()) {
+        throw Exception("DEST_EXISTS: $destPath")
+      }
 
       // Try atomic rename first (instant, same filesystem)
       if (srcFile.renameTo(destFile)) {
@@ -274,8 +287,16 @@ class FileReaderModule : Module() {
 
       // Fall back to stream copy + delete
       val totalBytes = srcFile.length()
-      val input = FileInputStream(srcFile)
-      val output = FileOutputStream(destFile)
+      // Never leave our empty placeholder behind if the copy cannot start.
+      val input = try { FileInputStream(srcFile) } catch (e: Exception) {
+        if (!overwrite) destFile.delete()
+        throw e
+      }
+      val output = try { FileOutputStream(destFile) } catch (e: Exception) {
+        input.close()
+        if (!overwrite) destFile.delete()
+        throw e
+      }
       var bytesCopied = 0L
       var lastReportedPercent = -1
       val buffer = ByteArray(65536)
@@ -297,10 +318,15 @@ class FileReaderModule : Module() {
           }
           bytes = input.read(buffer)
         }
+      } catch (e: Exception) {
+        try { input.close() } catch (ignored: Exception) {}
+        try { output.close() } catch (ignored: Exception) {}
+        // A half-copied file is not a moved file; the original is untouched.
+        if (!overwrite) destFile.delete()
+        throw e
       } finally {
-        input.close()
-        output.flush()
-        output.close()
+        try { input.close() } catch (ignored: Exception) {}
+        try { output.flush(); output.close() } catch (ignored: Exception) {}
       }
       srcFile.delete()
       destPath

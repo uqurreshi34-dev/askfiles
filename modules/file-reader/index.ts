@@ -13,8 +13,13 @@ export function copyFileStream(srcUri: string, destPath: string): Promise<string
   return FileReader.copyFileStream(srcUri, destPath);
 }
 
-export function moveFileStream(srcUri: string, destPath: string): Promise<string> {
-  return FileReader.moveFileStream(srcUri, destPath);
+/**
+ * Moves a file. Refuses (rejects with DEST_EXISTS) if anything is already at
+ * destPath, unless overwrite is true -- which only the Replace choice in
+ * Browse and Category passes. Every other caller can never replace a file.
+ */
+export function moveFileStream(srcUri: string, destPath: string, overwrite: boolean = false): Promise<string> {
+  return FileReader.moveFileStream(srcUri, destPath, overwrite);
 }
 
 export function addCopyProgressListener(

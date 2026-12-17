@@ -3,6 +3,26 @@ import * as FileSystem from 'expo-file-system';
 import RNFS from 'react-native-fs';
 import { scanFile } from '@/modules/share-module';
 import { recordActivity, readableFolder } from '@/modules/activityLog';
+import { moveFileStream } from 'file-reader';
+
+/**
+ * A path where nothing exists yet: the path itself, or 'name (1).ext' beside
+ * it. Restoring must never replace a file that has since taken the old name.
+ */
+async function freePath(path: string): Promise<string> {
+  if (!(await RNFS.exists(path))) return path;
+  const slash = path.lastIndexOf('/');
+  const dir = path.slice(0, slash + 1);
+  const name = path.slice(slash + 1);
+  const dot = name.lastIndexOf('.');
+  const base = dot > 0 ? name.slice(0, dot) : name;
+  const ext = dot > 0 ? name.slice(dot) : '';
+  for (let n = 1; n < 1000; n++) {
+    const candidate = `${dir}${base} (${n})${ext}`;
+    if (!(await RNFS.exists(candidate))) return candidate;
+  }
+  throw new Error('NO_FREE_NAME');
+}
 
 const TRASH_DIR = FileSystem.Paths.document.uri.endsWith('/')
   ? FileSystem.Paths.document.uri + 'trash/'
@@ -190,15 +210,14 @@ export function useTrash() {
       const srcPath = (() => { try { return decodeURIComponent(file.uri.replace('file://', '')); } catch { return file.uri.replace('file://', ''); } })();
       const destDir = destPath.substring(0, destPath.lastIndexOf('/'));
       const dirExists = await RNFS.exists(destDir);
-      let finalPath = destPath;
-      let restoredTo: 'original' | 'downloads' = 'original';
-      if (!dirExists) {
-        finalPath = `/storage/emulated/0/Download/${file.name}`;
-        restoredTo = 'downloads';
-        await RNFS.moveFile(srcPath, finalPath);
-      } else {
-        await RNFS.moveFile(srcPath, destPath);
-      }
+      const restoredTo: 'original' | 'downloads' = dirExists ? 'original' : 'downloads';
+      // Never onto a file that now has the old name: that one is kept, and
+      // the restored file takes 'name (1).ext' beside it. The native move
+      // refuses to overwrite as well, so a race cannot slip through.
+      const finalPath = await freePath(
+        dirExists ? destPath : `/storage/emulated/0/Download/${file.name}`,
+      );
+      await moveFileStream(srcPath, finalPath);
       try {
         await scanFile(finalPath);
       } catch {}
@@ -212,7 +231,7 @@ export function useTrash() {
       // would think to look.
       await recordActivity({
         action: 'restored',
-        name: file.name,
+        name: finalPath.slice(finalPath.lastIndexOf('/') + 1),
         from: 'Trash',
         to: readableFolder(finalPath),
         source: 'Trash',

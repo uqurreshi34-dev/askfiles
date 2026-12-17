@@ -174,6 +174,12 @@ export async function runMoves(
       }
       await moveFileStream(p.uri, dst);
     } catch (error) {
+      // The native move refuses to replace anything (DEST_EXISTS): that is a
+      // skip, the file is untouched where it was.
+      if (String(error).includes('DEST_EXISTS')) {
+        skipped++;
+        return;
+      }
       console.warn('[AskFiles] move failed:', error);
       failed++;
       return;

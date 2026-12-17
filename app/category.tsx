@@ -681,7 +681,9 @@ async function handleSsInfo() {
             await copyFileStream(file.uri, dst);
             await scanFile(dst).catch(() => {});
           } else {
-            await moveFileStream(src, dst);
+            // Only a file the user chose to Replace may overwrite.
+            const replacing = dupeAction.current === 'replace' && existingSet.has(dst);
+            await moveFileStream(src, dst, replacing);
             await syncPathReferences(file.uri, destDir + finalName, finalName);
             await scanFile(dst).catch(() => {});
             // Moves only. A copy leaves the original where it was, so it

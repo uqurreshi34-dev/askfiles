@@ -85,6 +85,10 @@ export default function DualPaneScreen() {
 
     const dstPaths = sourceFiles.map(f => toPath(dest + f.name));
     const existingPaths = await checkDuplicates(dstPaths);
+    // One Set for every lookup below, never includes() inside a filter.
+    const existingSet = new Set(existingPaths);
+    // Skip leaves clashing files out; Replace copies over them, as in Browse.
+    let dupeChoice: 'skip' | 'replace' = 'skip';
     if (existingPaths.length > 0) {
       const dupeList = existingPaths
         .slice(0, 3)
@@ -106,8 +110,9 @@ export default function DualPaneScreen() {
         setOperationLabel('');
         return;
       }
+      dupeChoice = action;
       if (action === 'skip') {
-        const filtered = sourceFiles.filter(f => !existingPaths.includes(toPath(dest + f.name)));
+        const filtered = sourceFiles.filter(f => !existingSet.has(toPath(dest + f.name)));
         if (filtered.length === 0) {
           Alert.alert(fw.nothingToDo, fw.allSkipped);
           setOperating(false);
@@ -116,8 +121,8 @@ export default function DualPaneScreen() {
         }
       }
     }
-    const filesToCopy = existingPaths.length > 0
-      ? sourceFiles.filter(f => !existingPaths.includes(toPath(dest + f.name)))
+    const filesToCopy = dupeChoice === 'skip' && existingSet.size > 0
+      ? sourceFiles.filter(f => !existingSet.has(toPath(dest + f.name)))
       : sourceFiles;
 
     const sub = addCopyProgressListener(({ percent, currentFile: cf, filesCopied: fc, totalFiles: tf }) => {
@@ -173,6 +178,10 @@ export default function DualPaneScreen() {
             setProgress(0);
             const dstPaths = sourceFiles.map(f => toPath(dest + f.name));
             const existingPaths = await checkDuplicates(dstPaths);
+            // What to do with names already in the destination: Skip leaves
+            // those files where they are, Replace overwrites them -- the same
+            // as Browse and Category.
+            let dupeChoice: 'skip' | 'replace' = 'skip';
             if (existingPaths.length > 0) {
               const dupeList = existingPaths
                 .slice(0, 3)
@@ -194,9 +203,13 @@ export default function DualPaneScreen() {
                 setOperationLabel('');
                 return;
               }
+              dupeChoice = action;
             }
-            const filesToMove = existingPaths.length > 0
-              ? sourceFiles.filter(f => !existingPaths.includes(toPath(dest + f.name)))
+            // A Set, not includes(): one lookup per file instead of a scan of
+            // every clash for every file.
+            const existingSet = new Set(existingPaths);
+            const filesToMove = dupeChoice === 'skip' && existingSet.size > 0
+              ? sourceFiles.filter(f => !existingSet.has(toPath(dest + f.name)))
               : sourceFiles;
 
             const sub = addCopyProgressListener(({ percent, currentFile: cf, filesCopied: fc, totalFiles: tf }) => {
@@ -212,7 +225,8 @@ export default function DualPaneScreen() {
                 if (file.isDirectory) {
                   await moveFolderRecursive(src, dst);
                 } else {
-                  await moveFileStream(src, dst);
+                  // Only a file the user chose to Replace may overwrite.
+                  await moveFileStream(src, dst, dupeChoice === 'replace' && existingSet.has(dst));
                   await syncPathReferences(file.uri, destUri, file.name);
                 }
                 await scanFile(dst).catch(() => {});

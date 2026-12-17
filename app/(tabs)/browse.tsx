@@ -1448,7 +1448,10 @@ export default function BrowseScreen() {
           if (file.isDirectory) {
             await moveFolderRecursive(src, dst);
           } else {
-            await moveFileStream(src, dst);
+            // Only a file the user chose to Replace may overwrite; every
+            // other move is refused natively if its name is taken.
+            const replacing = dupeAction.current === 'replace' && existingSet.has(dst);
+            await moveFileStream(src, dst, replacing);
             await syncPathReferences(file.uri, destDir + finalName, finalName);
           }
           await scanFile(dst).catch(() => {});
