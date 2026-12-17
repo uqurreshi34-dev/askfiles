@@ -23,6 +23,9 @@
 export const MAX_ACTIONS = 100;
 export const MAX_FILES = 300;
 const MAX_SEGMENT_CHARS = 64;
+/** The server refuses the whole request past these (api/plan.py clean_files). */
+const MAX_NAME_CHARS = 255;
+const MAX_FOLDER_CHARS = 512;
 const MAX_SEGMENTS = 6;
 
 export const INTERNAL_ROOT = '/storage/emulated/0';
@@ -151,7 +154,10 @@ export function destinationFor(folder: unknown, sourcePath: string): string | nu
   }
   if (!root) return null;
 
-  const parts = rest.split('/').filter(p => p.length > 0);
+  // Same as the server's clean_folder: an empty name ('Old//New') is refused,
+  // never quietly joined up.
+  const inner = rest.replace(/^\/+|\/+$/g, '');
+  const parts = inner ? inner.split('/') : [];
   if (parts.length > MAX_SEGMENTS) return null;
   const cleaned: string[] = [];
   for (const part of parts) {
@@ -178,10 +184,12 @@ export function buildPlanFiles(candidates: Candidate[]): {
     if (files.length >= MAX_FILES) break;
     if (!c || typeof c.uri !== 'string' || typeof c.name !== 'string' || !c.name.trim()) continue;
     const path = toPlainPath(c.uri);
-    if (seen.has(path) || !isOfferable(path)) continue;
+    if (seen.has(path) || !isOfferable(path) || c.name.length > MAX_NAME_CHARS) continue;
+    const folder = readableFolderOf(path);
+    if (folder.length > MAX_FOLDER_CHARS) continue;
     seen.add(path);
     const id = `f${files.length + 1}`;
-    files.push({ id, name: c.name, folder: readableFolderOf(path), size: c.size ?? '' });
+    files.push({ id, name: c.name, folder, size: c.size ?? '' });
     byId.set(id, { ...c, path });
   }
   return { files, byId };
@@ -273,10 +281,11 @@ export function checkPlan(
   const actions: SafeAction[] = [];
   const used = new Set<string>();
   let dropped = 0;
-  let mismatched = 0;
   // The server runs the same folder check and throws a guessed plan away;
   // it says how many it found, so the phone refuses it the same way.
   let guessed = typeof data.guessed === 'number' && data.guessed > 0 ? 1 : 0;
+  // Likewise its action check: an action the user did not ask for.
+  let mismatched = typeof data.mismatched === 'number' && data.mismatched > 0 ? 1 : 0;
 
   for (const raw of list) {
     const a = raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : null;
@@ -286,7 +295,10 @@ export function checkPlan(
       dropped++;
       continue;
     }
-    if ((a.action === 'trash' && intent === 'move') || (a.action === 'move' && intent === 'trash')) {
+    // With the user's words given, 'any' (both or neither) allows nothing,
+    // exactly as on the server.
+    if ((a.action === 'trash' && intent === 'move') || (a.action === 'move' && intent === 'trash')
+      || (instruction !== undefined && intent === 'any')) {
       mismatched++;
       continue;
     }
@@ -315,7 +327,7 @@ export function checkPlan(
     used.add(id);
   }
 
-  if (guessed > 0) return { summary, actions: [], dropped, mismatched, guessed };
+  if (guessed > 0 || mismatched > 0) return { summary, actions: [], dropped, mismatched, guessed };
   return { summary, actions, dropped, mismatched, guessed };
 }
 

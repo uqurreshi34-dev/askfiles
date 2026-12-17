@@ -282,3 +282,44 @@ test('a plan the server flagged as guessed is refused whole on the phone', () =>
   assert.equal(both.guessed, 1);
   assert.equal(both.actions.length, 0, 'one guess throws the whole plan away, never half a plan');
 });
+
+test('the phone and the server agree: a wrong or unclear action throws the whole plan away', async () => {
+  const { intentOf } = await import('../modules/aiPlan.ts');
+  const { byId } = buildPlanFiles(candidates);
+  // The server flagged a wrong action: refused whole on the phone too.
+  const flagged = { mismatched: 1, actions: [{ action: 'move', id: 'f1', folder: 'Internal storage/Old' }] };
+  const one = checkPlan(flagged, byId, 'move', 'move my screenshots into Old');
+  assert.equal(one.actions.length, 0);
+  assert.ok(one.mismatched > 0);
+  // Words for both actions: nothing is allowed, exactly as on the server.
+  const q = 'move the apks to the bin';
+  const both = checkPlan({ actions: [{ action: 'trash', id: 'f2' }] }, byId, intentOf(q), q);
+  assert.equal(both.actions.length, 0);
+  assert.equal(both.mismatched, 1);
+  // One wrong action among right ones: never half a plan.
+  const mixed = { actions: [
+    { action: 'move', id: 'f1', folder: 'Internal storage/Old' },
+    { action: 'trash', id: 'f2' },
+  ] };
+  const half = checkPlan(mixed, byId, 'move', 'move these into Old');
+  assert.equal(half.actions.length, 0);
+});
+
+test('an empty folder name is refused, the same as on the server', () => {
+  const src = `${IN}/Download/a.pdf`;
+  assert.equal(destinationFor('Internal storage/Old//New', src), null);
+  assert.equal(destinationFor('Internal storage/Old/ /New', src), null);
+  assert.equal(destinationFor('Internal storage/Old/New/', src), `${IN}/Old/New`);
+  assert.equal(destinationFor('/Internal storage/Old', src), `${IN}/Old`);
+});
+
+test('files the server would refuse are left out, so one cannot sink the request', () => {
+  const deep = `${IN}/${'d'.repeat(60)}/`.repeat(1) + Array.from({ length: 9 }, () => 'e'.repeat(60)).join('/');
+  const { files } = buildPlanFiles([
+    { uri: `file://${IN}/Download/${'n'.repeat(256)}.pdf`, name: `${'n'.repeat(256)}.pdf` },
+    { uri: `file://${deep}/a.pdf`, name: 'a.pdf' },
+    { uri: `file://${IN}/Download/ok.pdf`, name: 'ok.pdf' },
+  ]);
+  assert.deepEqual(files.map(f => f.name), ['ok.pdf']);
+  assert.equal(files[0].id, 'f1');
+});

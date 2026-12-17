@@ -101,8 +101,9 @@ export function useAskAI() {
       }
       const summary = typeof data.plan.summary === 'string' ? data.plan.summary : '';
       setAnswer(summary || t.aiNoAnswer);
-      // The server's own folder check: checkPlan refuses a plan it flagged.
-      return typeof data.guessed === 'number' ? { ...data.plan, guessed: data.guessed } : data.plan;
+      // The server's own folder and action checks: checkPlan refuses a plan
+      // the server flagged.
+      return { ...data.plan, guessed: data.guessed, mismatched: data.mismatched };
     } catch {
       setAnswer(t.aiOffline);
       return null;
