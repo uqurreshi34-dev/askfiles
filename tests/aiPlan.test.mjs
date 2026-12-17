@@ -186,7 +186,8 @@ test('the AI may never choose a folder: every folder must be in the user\'s word
   assert.equal(folderNamedByUser('Internal storage/adeeb', 'Move my whatsapp videos into a folder called Adeeb'), true);
   assert.equal(folderNamedByUser('Internal storage/Pictures/Old', 'move them into Old in pictures'), true);
   assert.equal(folderNamedByUser('Internal storage/تجربة', 'انقل لقطات الشاشة إلى مجلد اسمه تجربة'), true);
-  assert.equal(folderNamedByUser('Internal storage/WhatsApp videos', 'Move my whatsapp videos'), true, 'words present');
+  assert.equal(folderNamedByUser('Internal storage/WhatsApp videos', 'Move my whatsapp videos'), false,
+    'the words only describe the files, they are not a destination');
   assert.equal(folderNamedByUser('Internal storage/Videos', 'Move my whatsapp clips somewhere'), false);
   assert.equal(folderNamedByUser('Internal storage', 'Move my whatsapp videos'), false, 'top of storage names no folder');
   assert.equal(folderNamedByUser('Internal storage/Pictures/Old', 'move them into Old'), false, 'Pictures was guessed');
@@ -218,4 +219,66 @@ test('a folder mentioned in a bin request is still a bin request', async () => {
   assert.equal(intentOf('bin the files in my Download folder'), 'trash');
   assert.equal(intentOf('احذف الملفات في مجلد التنزيلات'), 'trash');
   assert.equal(intentOf('Download फ़ोल्डर की APK फ़ाइलें डिलीट करो'), 'trash');
+});
+
+test('a folder counts only as a whole word in a destination spot, never a guess', async () => {
+  const { folderNamedByUser: named } = await import('../modules/aiPlan.ts');
+  const refused = [
+    ['Internal storage/in', 'move my screenshots into Holiday'],
+    ['Internal storage/a', 'move my videos to a folder called Trip'],
+    ['Internal storage/Pictures', 'move my pictures into Adeeb'],
+    ['Internal storage/Old', 'move my old screenshots into Bold'],
+    ['Internal storage/documents', 'move my whatsapp documents into a folder called aaaa'],
+    ['Internal storage/a', 'move my whatsapp documents into a folder called aaaa'],
+    ['Internal storage/folder', 'move my whatsapp documents into a folder called aaaa'],
+    ['Internal storage/WhatsApp/aaaa', 'move my whatsapp documents into a folder called aaaa'],
+    ['Internal storage/Old/Pictures', 'move my old pictures into Bold'],
+    ['Internal storage/Pictures/Screenshots', 'move my screenshots to Pictures'],
+    ['Internal storage/واتساب', 'انقل مستندات واتساب إلى مجلد اسمه تجربة'],
+    ['Internal storage/दस्तावेज़', 'मेरे WhatsApp दस्तावेज़ Test4 फ़ोल्डर में मूव करो'],
+  ];
+  for (const [folder, q] of refused) assert.equal(named(folder, q), false, `${folder} | ${q}`);
+
+  const allowed = [
+    ['Internal storage/Holiday', 'move my screenshots into Holiday'],
+    ['Internal storage/aaaa', 'move my whatsapp documents into a folder called aaaa'],
+    ['Internal storage/AAAA', 'Move my WhatsApp documents into a folder called aaaa.'],
+    ['Internal storage/Trip', 'move my videos to a folder called Trip'],
+    ['Internal storage/Holiday 2024', 'put my photos in Holiday 2024'],
+    ['Internal storage/Old-Photos', 'move these into Old-Photos'],
+    ["Internal storage/Mum's photos", "move them to Mum's photos"],
+    ['Internal storage/Old', 'move my screenshots into the old folder'],
+    ['Internal storage/Pictures/Old', 'move my screenshots to Pictures/Old'],
+    ['Internal storage/Pictures/Old', 'move my screenshots into Old inside Pictures'],
+    ['Internal storage/WhatsApp videos', 'Move my whatsapp videos into WhatsApp videos'],
+    ['Internal storage/تجربة', 'انقل مستندات واتساب إلى مجلد اسمه تجربة'],
+    ['Internal storage/Test4', 'मेरे WhatsApp दस्तावेज़ Test4 फ़ोल्डर में मूव करो'],
+    ['Internal storage/Test4', 'पुराने स्क्रीनशॉट Test4 में मूव करो'],
+    ['Internal storage/Test4', 'पुराने स्क्रीनशॉट Test4 \u095Eोल्डर में मूव करो'],
+  ];
+  for (const [folder, q] of allowed) assert.equal(named(folder, q), true, `${folder} | ${q}`);
+});
+
+test('the folder check stays fast on very long instructions', async () => {
+  const { folderNamedByUser: named } = await import('../modules/aiPlan.ts');
+  const long = 'move '.concat('old '.repeat(20000), 'into a folder called aaaa');
+  const t0 = Date.now();
+  assert.equal(named('Internal storage/old', long), false);
+  assert.equal(named('Internal storage/aaaa', long), true);
+  assert.ok(Date.now() - t0 < 500, 'one pass, no loop inside a loop');
+});
+
+test('a plan the server flagged as guessed is refused whole on the phone', () => {
+  const { byId } = buildPlanFiles(candidates);
+  const plan = { guessed: 2, actions: [{ action: 'move', id: 'f1', folder: 'Internal storage/aaaa' }] };
+  const out = checkPlan(plan, byId, 'move', 'move my screenshots into a folder called aaaa');
+  assert.equal(out.actions.length, 0);
+  assert.ok(out.guessed > 0);
+  const mixed = { actions: [
+    { action: 'move', id: 'f1', folder: 'Internal storage/aaaa' },
+    { action: 'move', id: 'f2', folder: 'Internal storage/Download/in' },
+  ] };
+  const both = checkPlan(mixed, byId, 'move', 'move these into aaaa');
+  assert.equal(both.guessed, 1);
+  assert.equal(both.actions.length, 0, 'one guess throws the whole plan away, never half a plan');
 });

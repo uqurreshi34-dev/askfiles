@@ -187,16 +187,78 @@ export function buildPlanFiles(candidates: Candidate[]): {
   return { files, byId };
 }
 
-/** The backend's plan, checked again against what this phone offered. */
-/** True when every folder after the storage name appears in the user's words. */
-export function folderNamedByUser(folder: string, instruction: string): boolean {
-  const words = instruction.toLowerCase();
-  const parts = folder.split('/').slice(1).filter(Boolean);
-  // A move to the bare top of storage names no folder at all: not allowed.
-  if (parts.length === 0) return false;
-  return parts.every(p => words.includes(p.toLowerCase()));
+// ── The AI may never choose a folder ───────────────────────────────────────
+
+/** Letters, digits and accent marks make words; everything else splits them. */
+const NOT_WORD = /[^\p{L}\p{N}\p{M}]+/u;
+// Hindi 'folder' is typed with the nukta joined or separate; accept both.
+const HI_FOLDER = ['फ़ोल्डर', '\u095Eोल्डर', 'फोल्डर'];
+/** Words after which a destination comes: 'into Old', 'called Old', 'إلى تجربة'. */
+const BEFORE_NAME = new Set([
+  'into', 'to', 'in', 'inside', 'under', 'within', 'called', 'named', 'folder',
+  'إلى', 'الى', 'في', 'داخل', 'مجلد', 'باسم', 'اسمه', ...HI_FOLDER,
+]);
+/** Words that follow a destination: 'the Old folder', 'Test4 फ़ोल्डर में'. */
+const AFTER_NAME = new Set(['folder', 'में', 'मे', 'नाम', 'नामक', ...HI_FOLDER]);
+/** Small words skipped between a destination and its marker: 'into a new Old'. */
+const FILLER = new Set(['a', 'an', 'the', 'my', 'new', 'this', 'that', 'एक', 'नया', 'नए', 'नई', 'جديد']);
+
+function wordsOf(text: string): string[] {
+  return text.toLowerCase().split(NOT_WORD).filter(Boolean);
 }
 
+function isMarkerOrFiller(word: string): boolean {
+  return BEFORE_NAME.has(word) || AFTER_NAME.has(word) || FILLER.has(word);
+}
+
+/**
+ * True when every folder after the storage name is one the user named AS A
+ * DESTINATION. Whole words only ('in' is not inside 'into'), and each name
+ * must sit where a destination goes: after 'into', 'to', 'called'... or
+ * before 'folder' (in the three languages), or straight after the folder
+ * above it ('into Pictures/Old'). So 'move my whatsapp documents into
+ * aaaa' allows 'aaaa' but never 'documents' or 'a'.
+ * One pass to index the words, then Map lookups: no loop inside a loop.
+ */
+export function folderNamedByUser(folder: string, instruction: string): boolean {
+  const said = wordsOf(instruction);
+  const segments = folder.split('/').slice(1).filter(Boolean).map(wordsOf);
+  // A move to the bare top of storage names no folder at all: not allowed.
+  if (segments.length === 0) return false;
+
+  const where = new Map<string, number[]>();
+  said.forEach((w, i) => {
+    const list = where.get(w);
+    if (list) list.push(i); else where.set(w, [i]);
+  });
+
+  let previousEnds = new Set<number>();
+  for (const seg of segments) {
+    // A name made only of small words ('a', 'in', 'folder') is never a name.
+    if (seg.length === 0 || seg.every(isMarkerOrFiller)) return false;
+    const ends = new Set<number>();
+    for (const start of where.get(seg[0]) ?? []) {
+      let k = 1;
+      while (k < seg.length && said[start + k] === seg[k]) k++;
+      if (k < seg.length) continue;
+      const end = start + seg.length - 1;
+      let before = start - 1;
+      while (before >= 0 && FILLER.has(said[before])) before--;
+      let after = end + 1;
+      while (after < said.length && FILLER.has(said[after])) after++;
+      if ((before >= 0 && BEFORE_NAME.has(said[before]))
+        || previousEnds.has(start - 1)
+        || (after < said.length && AFTER_NAME.has(said[after]))) {
+        ends.add(end);
+      }
+    }
+    if (ends.size === 0) return false;
+    previousEnds = ends;
+  }
+  return true;
+}
+
+/** The backend's plan, checked again against what this phone offered. */
 export function checkPlan(
   plan: unknown,
   byId: Map<string, Candidate & { path: string }>,
@@ -212,7 +274,9 @@ export function checkPlan(
   const used = new Set<string>();
   let dropped = 0;
   let mismatched = 0;
-  let guessed = 0;
+  // The server runs the same folder check and throws a guessed plan away;
+  // it says how many it found, so the phone refuses it the same way.
+  let guessed = typeof data.guessed === 'number' && data.guessed > 0 ? 1 : 0;
 
   for (const raw of list) {
     const a = raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : null;
@@ -251,6 +315,7 @@ export function checkPlan(
     used.add(id);
   }
 
+  if (guessed > 0) return { summary, actions: [], dropped, mismatched, guessed };
   return { summary, actions, dropped, mismatched, guessed };
 }
 
