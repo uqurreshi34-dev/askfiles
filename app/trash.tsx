@@ -25,7 +25,7 @@ export default function TrashScreen() {
   const { width: SCREEN_WIDTH, height: SCREEN_HEIGHT } = useWindowDimensions();
   const insets = useSafeAreaInsets();
   const router = useRouter();
-  const { files, loading, restoreFile, deletePermanently, emptyTrash, loadFiles } = useTrash();
+  const { files, loading, restoreFile, restoreMany, deletePermanently, emptyTrash, loadFiles } = useTrash();
   const lang = useLanguage();
   const c = commonText(lang), t = trashText(lang);
   const formatDaysLeft = (deletedAt: number) => t.expires(30 - Math.floor((Date.now() - deletedAt) / 86400000));
@@ -144,20 +144,20 @@ export default function TrashScreen() {
     setRestoringTotal(filesToRestore.length);
     setRestoringCount(0);
     try {
-      let downloadsCount = 0;
-      for (const file of filesToRestore) {
-        const result = await restoreFile(file, false);
-        if (result === 'downloads') downloadsCount++;
-        setRestoringCount(prev => prev + 1);
-      }
-      await loadFiles();
+      // One read and one write of the Trash list for the whole selection,
+      // not one per file, and one Activity log entry.
+      const { restored, toDownloads } = await restoreMany(
+        filesToRestore.map(f => f.name),
+        'Trash',
+        done => setRestoringCount(done),
+      );
       Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
-      if (downloadsCount === 0) {
-        Alert.alert(t.restored, t.nRestored(filesToRestore.length));
-      } else if (downloadsCount === filesToRestore.length) {
-        Alert.alert(t.restoredToDownloads, t.nToDownloads(filesToRestore.length));
+      if (toDownloads === 0) {
+        Alert.alert(t.restored, t.nRestored(restored));
+      } else if (toDownloads === restored) {
+        Alert.alert(t.restoredToDownloads, t.nToDownloads(restored));
       } else {
-        Alert.alert(t.restored, `${t.nRestored(filesToRestore.length - downloadsCount)} ${t.nMovedToDownloads(downloadsCount)}`);
+        Alert.alert(t.restored, `${t.nRestored(restored - toDownloads)} ${t.nMovedToDownloads(toDownloads)}`);
       }
     } finally {
       setMultiRestoring(false);

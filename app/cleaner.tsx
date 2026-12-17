@@ -8,7 +8,7 @@ import { useTheme } from '@/hooks/useTheme';
 import { formatSize } from '@/utils/files';
 import { useLanguage } from '@/modules/appLanguage';
 import { cleanerText } from '@/modules/i18n/cleanerText';
-import { cleanerGroups, runCleanerScan, subscribeCleaner } from '@/modules/cleanerStore';
+import { cleanerGroups, runCleanerScan, subscribeCleaner, isCleanerStale } from '@/modules/cleanerStore';
 import { arSpacing } from '@/utils/arabicText';
 
 const GROUP_ICONS: Record<CleanupGroupId, keyof typeof Ionicons.glyphMap> = {
@@ -40,7 +40,8 @@ export default function CleanerScreen() {
 
   useEffect(() => {
     const unsubscribe = subscribeCleaner(() => setGroups(cleanerGroups()));
-    if (!cleanerGroups()) void scan();
+    // Out of date (files changed elsewhere, or a while ago): scan again.
+    if (isCleanerStale()) void scan();
     return unsubscribe;
   }, [scan]);
 

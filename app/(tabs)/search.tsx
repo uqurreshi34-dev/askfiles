@@ -37,6 +37,8 @@ import { DocIndexer, IndexedFile } from '@/modules/doc-indexer';
 import { scanFile } from '@/modules/share-module';
 import { shareFileViaWifi, WIFI_NO_NETWORK, copyFileStream, moveFileStream, addCopyProgressListener, readTextPreview, readDocxPreview } from 'file-reader';
 import { recordActivity, readableFolder } from '@/modules/activityLog';
+import { withKeptExtension, isCaseOnlyChange } from '@/modules/fileNames';
+import { renamePath } from '@/modules/renamePath';
 import { getStorageVolumes } from '@/modules/storage-stats';
 import { syncPathReferences } from '@/hooks/usePathSync';
 import { useTags } from '@/hooks/useTags';
@@ -112,7 +114,7 @@ Note: always quote the folder path provided in brackets exactly when stating whe
 
 export default function SearchScreen() {
   const { colors, dark } = useTheme();
-  const { moveToTrash, moveManyToTrash } = useTrash();
+  const { moveToTrash, moveManyToTrash, restoreMany } = useTrash();
   const { width: SCREEN_WIDTH, height: SCREEN_HEIGHT } = useWindowDimensions();
   const [mode, setMode] = useState<Mode>('search');
   const [query, setQuery] = useState('');
@@ -382,9 +384,13 @@ export default function SearchScreen() {
     setRenaming(true);
     const uri = selectedItem.uri.endsWith('/') ? selectedItem.uri.slice(0, -1) : selectedItem.uri;
     const parentPath = uri.substring(0, uri.lastIndexOf('/') + 1);
-    const newUri = parentPath + renameValue.trim();
+    // No extension typed: the file keeps its own (modules/fileNames).
+    // The item here does not say whether it is a folder; ask the disk, so a
+    // folder such as 'Camera.old' never gains an extension.
+    const isDir = await RNFS.stat(toPath(uri)).then(st => st.isDirectory()).catch(() => false);
+    const newName = withKeptExtension(renameValue, selectedItem.name, isDir);
+    const newUri = parentPath + newName;
     const oldUri = selectedItem.uri;
-    const newName = renameValue.trim();
     const wasInFolder = selectedItem.inFolder;
     try {
       const invalidChars = /[*\/\\:?"<>|]/;
@@ -392,12 +398,16 @@ export default function SearchScreen() {
         Alert.alert(tf.invalidName, 'File names cannot contain: * / \\ : ? " < > |');
         return;
       }
-      const destExists = await RNFS.exists(toPath(newUri));
-      if (destExists) {
+      if (newName === selectedItem.name) {
+        closeSheet();
+        return;
+      }
+      // A change of capitals only is this same file, not a clash.
+      if (!isCaseOnlyChange(selectedItem.name, newName) && await RNFS.exists(toPath(newUri))) {
         Alert.alert(tf.nameTaken, tf.fileNamedExistsFolder(newName));
         return;
       }
-      await RNFS.moveFile(toPath(oldUri), toPath(newUri));
+      await renamePath(toPath(oldUri), toPath(newUri));
       await syncPathReferences(oldUri, newUri, newName);
       await recordActivity({
         action: 'renamed',
@@ -755,7 +765,10 @@ export default function SearchScreen() {
       const moved = moves.length
         ? await runMoves(moves, { source: AI_SOURCE, base: moves[0].destinationDir })
         : null;
-      const trashed = trash.length ? (await moveManyToTrash(trash, AI_SOURCE)).size : 0;
+      // The names the files get inside the Trash, so Undo restores exactly
+      // this batch and nothing that was binned before.
+      const trashNames: string[] = [];
+      const trashed = trash.length ? (await moveManyToTrash(trash, AI_SOURCE, trashNames)).size : 0;
       const failed = (moved ? moved.failed : 0) + (trash.length - trashed);
 
       const details = [
@@ -778,14 +791,20 @@ export default function SearchScreen() {
       runCleanerScan().catch(() => {});
       void silentReload();
 
-      if (moved?.undoable) {
+      // Every Ask AI plan can be undone straight away, moves and Trash alike.
+      if (moved?.undoable || trashNames.length) {
         Alert.alert(ts.askFilesAi, details, [
           {
             text: tor.undo,
             onPress: () => {
               void (async () => {
-                const undone = await undoOrganisation();
-                setLocalAnswer(undone.summary);
+                const lines: string[] = [];
+                if (moved?.undoable) lines.push((await undoOrganisation()).summary);
+                if (trashNames.length) {
+                  const { restored } = await restoreMany(trashNames, AI_SOURCE);
+                  if (restored) lines.push(aiPlanText(lang).restoredN(restored));
+                }
+                setLocalAnswer(lines.join(' '));
                 runCleanerScan().catch(() => {});
                 void silentReload();
               })();

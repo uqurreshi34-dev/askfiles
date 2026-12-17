@@ -33,6 +33,8 @@ export type AiPlanText = {
   needFolder: string;
   /** Unclear whether to move or bin. */
   whichAction: string;
+  /** After Undo of a Trash plan. */
+  restoredN: (n: number) => string;
 };
 
 const TEXT: Record<AppLang, AiPlanText> = {
@@ -50,7 +52,8 @@ const TEXT: Record<AppLang, AiPlanText> = {
     dropped: n => `${n === 1 ? '1 suggestion was' : `${n} suggestions were`} left out to keep your files safe.`,
     nothingToDo: 'There is nothing to approve for this request.',
     needFolder: 'Tell me which folder to move them to, for example: Move my WhatsApp videos into a folder called Old videos.',
-    whichAction: 'Tell me whether to move the files to a folder or send them to Trash.',
+    restoredN: n => `Restored ${n === 1 ? '1 file' : `${n} files`} from Trash.`,
+    whichAction: 'One thing at a time, please: either move files into a folder, or send files to Trash. You can ask for the other straight after.',
     mismatch: 'The plan did not match what you asked, so it was not shown. Nothing was changed. Please try again.',
     couldNotFinish: 'The plan could not be finished. The Activity log shows what changed.',
     scanning: 'The Cleaner is still looking through your phone. Try again in a moment.',
@@ -70,7 +73,8 @@ const TEXT: Record<AppLang, AiPlanText> = {
     dropped: n => `${ar(n, 'استُبعد اقتراح واحد', 'استُبعد اقتراحان', `استُبعدت ${n} اقتراحات`, `استُبعد ${n} اقتراحاً`)} للحفاظ على أمان ملفاتك.`,
     nothingToDo: 'لا يوجد ما تتم الموافقة عليه لهذا الطلب.',
     needFolder: 'أخبرني إلى أي مجلد أنقلها، مثلاً: انقل فيديوهات WhatsApp إلى مجلد اسمه فيديوهات قديمة.',
-    whichAction: 'أخبرني هل أنقل الملفات إلى مجلد أم أرسلها إلى المهملات.',
+    restoredN: n => `${ar(n, 'استُعيد ملف واحد', 'استُعيد ملفان', `استُعيدت ${n} ملفات`, `استُعيد ${n} ملفاً`)} من المهملات.`,
+    whichAction: 'طلب واحد في كل مرة من فضلك: إما نقل الملفات إلى مجلد، أو إرسالها إلى المهملات. ويمكنك طلب الآخر بعده مباشرة.',
     mismatch: 'لم تطابق الخطة ما طلبته، لذلك لم تُعرض. لم يتغير شيء. حاول مرة أخرى.',
     couldNotFinish: 'تعذّر إكمال الخطة. يعرض سجل النشاط ما تغيّر.',
     scanning: 'لا يزال المنظّف يفحص هاتفك. حاول مرة أخرى بعد لحظة.',
@@ -90,7 +94,8 @@ const TEXT: Record<AppLang, AiPlanText> = {
     dropped: n => `आपकी फ़ाइलों की सुरक्षा के लिए ${n === 1 ? '1 सुझाव हटाया गया' : `${n} सुझाव हटाए गए`}।`,
     nothingToDo: 'इस अनुरोध के लिए मंज़ूर करने को कुछ नहीं है।',
     needFolder: 'बताइए कि इन्हें किस फ़ोल्डर में मूव करना है, जैसे: मेरे WhatsApp वीडियो Old videos फ़ोल्डर में मूव करो।',
-    whichAction: 'बताइए कि फ़ाइलें किसी फ़ोल्डर में मूव करनी हैं या ट्रैश में भेजनी हैं।',
+    restoredN: n => n === 1 ? '1 फ़ाइल ट्रैश से वापस लाई गई।' : `${n} फ़ाइलें ट्रैश से वापस लाई गईं।`,
+    whichAction: 'कृपया एक बार में एक ही काम: या तो फ़ाइलें किसी फ़ोल्डर में मूव करें, या ट्रैश में भेजें। दूसरा काम उसके तुरंत बाद कह सकते हैं।',
     mismatch: 'प्लान आपके कहे से मेल नहीं खाता था, इसलिए दिखाया नहीं गया। कुछ नहीं बदला। कृपया फिर से कोशिश करें।',
     couldNotFinish: 'प्लान पूरा नहीं हो सका। एक्टिविटी में देखें कि क्या बदला।',
     scanning: 'क्लीनर अभी आपका फ़ोन देख रहा है। एक पल बाद फिर से कोशिश करें।',

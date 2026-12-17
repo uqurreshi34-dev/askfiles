@@ -8,9 +8,31 @@ import { scanCleanup, CleanupGroup, CleanupGroupId } from '@/modules/media-store
 import { formatSize } from '@/utils/files';
 import { readableFolder } from '@/modules/activityLog';
 import type { Candidate } from '@/modules/aiPlan';
+import { onFilesChanged } from '@/modules/fileChanges';
 
 let groups: CleanupGroup[] | null = null;
 const listeners = new Set<() => void>();
+
+/**
+ * The saved scan is out of date when files changed anywhere else in the app
+ * (a Trash restore, a move in Browse, an Ask AI plan), or when it is older
+ * than STALE_AFTER_MS (new WhatsApp downloads arrive on their own). The next
+ * caller then scans again; nothing scans in the background.
+ */
+const STALE_AFTER_MS = 10 * 60 * 1000;
+let stale = false;
+let scannedAt = 0;
+
+// The Cleaner's own cleans keep the saved scan right (removeCleanedFiles),
+// so they do not make it stale.
+onFilesChanged(source => {
+  if (source !== 'Cleaner') stale = true;
+});
+
+/** True when the saved scan should be replaced before it is used. */
+export function isCleanerStale(): boolean {
+  return !groups || stale || Date.now() - scannedAt > STALE_AFTER_MS;
+}
 
 function emit() { listeners.forEach(l => l()); }
 
@@ -25,9 +47,13 @@ let inFlight: Promise<CleanupGroup[]> | null = null;
 export function runCleanerScan(): Promise<CleanupGroup[]> {
   // One scan at a time: a second caller shares the running one.
   if (inFlight) return inFlight;
+  // Cleared before the scan starts: a change during the scan makes it stale
+  // again, so the next caller scans once more rather than trust it.
+  stale = false;
   inFlight = scanCleanup()
     .then(result => {
       groups = result.filter(g => g.count > 0).sort((a, b) => b.bytes - a.bytes);
+      scannedAt = Date.now();
       emit();
       return groups;
     })
@@ -37,7 +63,7 @@ export function runCleanerScan(): Promise<CleanupGroup[]> {
 
 /** The last scan, or a new one if there is none yet. Never scans twice at once. */
 export function ensureCleanerScan(): Promise<CleanupGroup[]> {
-  return groups ? Promise.resolve(groups) : runCleanerScan();
+  return groups && !isCleanerStale() ? Promise.resolve(groups) : runCleanerScan();
 }
 
 // ── Ask AI ─────────────────────────────────────────────────────────────────

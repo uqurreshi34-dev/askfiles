@@ -31,6 +31,7 @@
  */
 
 import RNFS from 'react-native-fs';
+import { markFilesChanged } from '@/modules/fileChanges';
 
 export type ActivityAction = 'moved' | 'copied' | 'renamed' | 'restored' | 'trashed' | 'deleted';
 
@@ -285,6 +286,8 @@ export async function recordActivity(entry: Omit<ActivityEntry, 'at'>): Promise<
     }
 
     scheduleFlush();
+    // Anything holding a saved picture of the files is now out of date.
+    markFilesChanged(entry.source);
   } catch (error) {
     console.warn('[AskFiles] could not record activity:', error);
   }

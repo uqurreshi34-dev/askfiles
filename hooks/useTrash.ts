@@ -161,9 +161,15 @@ export function useTrash() {
    * The trash listing and its metadata are read and written once, not once
    * per file, so cost grows with the number of files rather than its square,
    * and the whole batch is one Activity log entry instead of hundreds.
-   * Returns the URIs that were moved.
+   * Returns the URIs that were moved. If created is given, the names the
+   * files were given inside the Trash are added to it, so exactly this batch
+   * can be restored later (restoreMany), and nothing older.
    */
-  async function moveManyToTrash(items: { uri: string; name: string }[], source: string): Promise<Set<string>> {
+  async function moveManyToTrash(
+    items: { uri: string; name: string }[],
+    source: string,
+    created?: string[],
+  ): Promise<Set<string>> {
     const moved = new Set<string>();
     if (!items.length) return moved;
     await ensureTrashDir();
@@ -184,6 +190,7 @@ export function useTrash() {
         taken.add(destName);
         meta[destName] = { originalUri: item.uri, deletedAt: Date.now() };
         moved.add(item.uri);
+        created?.push(destName);
         logged.push({ name: item.name, from: readableFolder(item.uri) });
         scanFile(srcPath).catch(() => {}); // the gallery forgets the old path
       } catch {}
@@ -241,6 +248,58 @@ export function useTrash() {
     } catch {
       return null;
     }
+  }
+
+  /**
+   * Restores the given Trash entries (their names inside the Trash) in one
+   * go: one read and one write of the Trash list, and one Activity log
+   * entry, however many files. Like restoreFile, never onto a file that now
+   * has the old name, and to Download when the old folder is gone.
+   * Returns how many were restored, and how many of those went to Download.
+   */
+  async function restoreMany(
+    trashNames: string[],
+    source: string = 'Trash',
+    onProgress?: (done: number) => void,
+  ): Promise<{ restored: number; toDownloads: number }> {
+    if (!trashNames.length) return { restored: 0, toDownloads: 0 };
+    let toDownloads = 0;
+    let done = 0;
+    const trashPath = decodeURIComponent(TRASH_DIR.replace('file://', ''));
+    const meta = await readMeta();
+    const folderExists = new Map<string, boolean>();
+    const logged: { name: string; to?: string }[] = [];
+    for (const name of trashNames) {
+      const entry = meta[name];
+      onProgress?.(++done);
+      if (!entry) continue;
+      try {
+        const destPath = (() => { try { return decodeURIComponent(entry.originalUri.replace('file://', '')); } catch { return entry.originalUri.replace('file://', ''); } })();
+        const destDir = destPath.substring(0, destPath.lastIndexOf('/'));
+        if (!folderExists.has(destDir)) folderExists.set(destDir, await RNFS.exists(destDir));
+        const home = folderExists.get(destDir);
+        const finalPath = await freePath(home ? destPath : `/storage/emulated/0/Download/${name}`);
+        await moveFileStream(`${trashPath}${name}`, finalPath);
+        if (!home) toDownloads++;
+        scanFile(finalPath).catch(() => {});
+        delete meta[name];
+        logged.push({ name: finalPath.slice(finalPath.lastIndexOf('/') + 1), to: readableFolder(finalPath) });
+      } catch {}
+    }
+    await writeMeta(meta);
+    await loadFiles();
+    if (logged.length) {
+      await recordActivity({
+        action: 'restored',
+        name: logged[0].name,
+        from: 'Trash',
+        to: logged.length === 1 ? logged[0].to : undefined,
+        count: logged.length,
+        source,
+        items: logged,
+      });
+    }
+    return { restored: logged.length, toDownloads };
   }
 
   async function deletePermanently(file: TrashFile): Promise<boolean> {
@@ -322,6 +381,7 @@ export function useTrash() {
     moveToTrash,
     moveManyToTrash,
     restoreFile,
+    restoreMany,
     deletePermanently,
     emptyTrash,
     loadFiles,
