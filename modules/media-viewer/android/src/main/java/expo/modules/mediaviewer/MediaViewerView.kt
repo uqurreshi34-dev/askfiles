@@ -346,7 +346,9 @@ class MediaViewerView(context: Context, appContext: AppContext) : ExpoView(conte
     private fun loadBitmap(uri: String, onLoaded: (Bitmap?) -> Unit) {
         executor.execute {
             val path = try {
-                java.net.URLDecoder.decode(uri.removePrefix("file://"), "UTF-8")
+                // Uri.decode keeps '+' in names; URLDecoder made it a space
+                // and the viewer showed a black screen for test++.jpg.
+                android.net.Uri.decode(uri.removePrefix("file://"))
             } catch (e: Exception) {
                 uri.removePrefix("file://")
             }

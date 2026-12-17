@@ -365,7 +365,9 @@ class DocIndexerModule : Module() {
 
   private fun uriToFile(uri: String): File? {
     val path = try {
-      java.net.URLDecoder.decode(uri.removePrefix("file://"), "UTF-8")
+      // Uri.decode keeps '+'; URLDecoder turned it into a space, so a file
+      // like test++.pdf could never be found to index.
+      android.net.Uri.decode(uri.removePrefix("file://"))
     } catch (e: Exception) {
       uri.removePrefix("file://")
     }

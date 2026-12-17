@@ -67,7 +67,8 @@ class MediaSlideshowView(context: Context, appContext: AppContext) : ExpoView(co
 
         executor.execute {
             val path = try {
-                java.net.URLDecoder.decode(uri.removePrefix("file://"), "UTF-8")
+                // Uri.decode keeps '+' in names; URLDecoder made it a space.
+                android.net.Uri.decode(uri.removePrefix("file://"))
             } catch (e: Exception) {
                 uri.removePrefix("file://")
             }

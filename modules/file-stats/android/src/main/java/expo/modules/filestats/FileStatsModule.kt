@@ -86,7 +86,9 @@ class FileStatsModule : Module() {
           val obj = JSONObject(value)
           // Convert file:// URI to filesystem path
           val path = uri.removePrefix("file://")
-            .let { java.net.URLDecoder.decode(it, "UTF-8") }
+            // Uri.decode keeps '+': URLDecoder made test++.jpg look deleted,
+            // and its stats were pruned.
+            .let { android.net.Uri.decode(it) }
           val exists = java.io.File(path).exists()
           if (!exists) {
             editor.remove(uri)
