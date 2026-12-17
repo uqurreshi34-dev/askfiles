@@ -4,7 +4,11 @@
  * Every caller gets the same guarantees, in the same order:
  *
  *   1. destination folders are made first (and remembered if we made them),
- *   2. a file is never moved onto an existing file -- it is skipped,
+ *   2. every destination is claimed before anything moves (moveTargets): a
+ *      name already in the folder is skipped, and two files with the same
+ *      name in one batch keep both ('name (1).jpg'). Without this, two
+ *      same-named files moving at once could both see the name free and the
+ *      second would replace the first -- which is how files were lost,
  *   3. moves run a few at a time, never one huge burst,
  *   4. favourites, recents and tags follow the file (path sync), and the
  *      media scanner is told, so galleries see the new place,
@@ -22,6 +26,7 @@ import { scanFile } from '@/modules/share-module';
 import { syncPathReferences } from '@/hooks/usePathSync';
 import { toPath } from '@/utils/files';
 import { logMoves, recordOrganisation, UndoMove } from '@/modules/organiseUndo';
+import { assignTargets } from '@/modules/moveTargets';
 
 /** One file to move: where it is, and the folder it should end up in. */
 export type PlannedMove = {
@@ -36,6 +41,8 @@ export type PlannedMove = {
 export type MoveRunResult = {
   moved: number;
   skipped: number;
+  /** Moved under a new name because another file in the batch had the same one. */
+  renamed: number;
   failed: number;
   /** Destination folders that could not be made; their moves count as failed. */
   failedFolders: number;
@@ -116,21 +123,43 @@ export async function runMoves(
 ): Promise<MoveRunResult> {
   let moved = 0;
   let skipped = 0;
+  let renamed = 0;
   let failed = 0;
   const moves: UndoMove[] = [];
 
   const dirs = [...new Set(planned.map(p => trimSlash(toPath(p.destinationDir))))];
   const folders = await prepareFolders(dirs);
 
-  await runWithConcurrency(planned, async p => {
+  // What is already in each destination: one read per folder, not per file.
+  const existing = new Map<string, string[]>();
+  await Promise.all([...folders.ready].map(async dir => {
+    try {
+      existing.set(dir, (await RNFS.readDir(dir)).map(e => e.name));
+    } catch {
+      existing.set(dir, []);
+    }
+  }));
+
+  // Every destination decided before the first move starts.
+  const targets = assignTargets(
+    planned.map(p => ({ name: p.name, destinationDir: trimSlash(toPath(p.destinationDir)) })),
+    existing,
+  );
+  const work = planned.map((p, i) => ({ p, target: targets[i] }));
+
+  await runWithConcurrency(work, async ({ p, target }) => {
     const dir = trimSlash(toPath(p.destinationDir));
     if (!folders.ready.has(dir)) {
       failed++;
       return;
     }
+    if (target.kind === 'skip') {
+      skipped++;
+      return;
+    }
 
     const src = toPath(p.uri);
-    const dst = `${dir}/${p.name}`;
+    const dst = target.dst;
 
     if (src === dst) {
       skipped++;
@@ -139,7 +168,7 @@ export async function runMoves(
 
     try {
       if (await RNFS.exists(dst)) {
-        // Never overwrite: the file already there is not ours to replace.
+        // Something appeared there since the folder was read. Never replace it.
         skipped++;
         return;
       }
@@ -151,7 +180,7 @@ export async function runMoves(
     }
 
     try {
-      await queuePathSync(p.uri, `file://${dst}`, p.name);
+      await queuePathSync(p.uri, `file://${dst}`, target.finalName);
     } catch (error) {
       console.warn('[AskFiles] path-sync failed:', error);
     }
@@ -159,6 +188,7 @@ export async function runMoves(
 
     moves.push({ from: src, to: dst });
     moved++;
+    if (target.renamed) renamed++;
   });
 
   // Logged whether or not the undo record can be saved: the files moved.
@@ -168,6 +198,7 @@ export async function runMoves(
   return {
     moved,
     skipped,
+    renamed,
     failed,
     failedFolders: folders.failed,
     createdFolders: folders.created,

@@ -129,3 +129,24 @@ test('instructions are told apart from questions, in all three languages', async
     assert.equal(isActionRequest(no), false, no);
   }
 });
+
+test('WhatsApp and Telegram media can be offered, the rest of Android/ cannot', () => {
+  const ok = [
+    `${IN}/Android/media/com.whatsapp/WhatsApp/Media/WhatsApp Images/IMG-1.jpg`,
+    `${IN}/Android/media/com.whatsapp.w4b/WhatsApp Business/Media/WhatsApp Video/v.mp4`,
+    `${IN}/Android/media/org.telegram.messenger/Telegram/Telegram Images/t.jpg`,
+    `${IN}/WhatsApp/Media/WhatsApp Images/old.jpg`,
+  ];
+  for (const p of ok) assert.equal(isOfferable(p), true, p);
+  const no = [
+    `${IN}/Android/data/com.whatsapp/files/x`,
+    `${IN}/Android/media/com.other.app/x.jpg`,
+    `${IN}/Android/media/com.whatsapp/WhatsApp/Databases/msgstore.db`,
+    `${IN}/Android/media/com.whatsapp/WhatsApp/Media/.Statuses/s.jpg`,
+    `${IN}/Android/obb/x`,
+  ];
+  for (const p of no) assert.equal(isOfferable(p), false, p);
+  // Offered from WhatsApp, but never moved back into Android/.
+  assert.equal(destinationFor('Internal storage/Android/media/com.whatsapp', ok[0]), null);
+  assert.equal(destinationFor('Internal storage/WA images', ok[0]), `${IN}/WA images`);
+});

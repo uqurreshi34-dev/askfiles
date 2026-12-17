@@ -76,13 +76,29 @@ function cleanSegment(segment: string): string | null {
   return s;
 }
 
+/**
+ * The only places under Android/ a file may be offered FROM: the WhatsApp,
+ * WhatsApp Business and Telegram media folders the Cleaner scans. Since
+ * Android 11 that is where their photos and videos live. Nothing may ever be
+ * moved INTO Android/ (see destinationFor), and the rest of it stays off.
+ */
+const OFFERABLE_UNDER_ANDROID = [
+  'android/media/com.whatsapp/whatsapp/media/',
+  'android/media/com.whatsapp.w4b/whatsapp business/media/',
+  'android/media/org.telegram.messenger/telegram/',
+];
+
 /** True for a path the AI may act on: on shared storage, not system or hidden. */
 export function isOfferable(path: string): boolean {
   const root = volumeRoot(path);
   if (!root) return false;
-  const parts = path.slice(root.length).split('/').filter(Boolean);
+  const rel = path.slice(root.length).replace(/^\/+/, '');
+  const parts = rel.split('/').filter(Boolean);
   if (parts.length === 0) return false;
-  if (BLOCKED_TOP.has(parts[0].toLowerCase())) return false;
+  if (BLOCKED_TOP.has(parts[0].toLowerCase())) {
+    const lower = rel.toLowerCase();
+    if (!OFFERABLE_UNDER_ANDROID.some(prefix => lower.startsWith(prefix))) return false;
+  }
   // Hidden folders and the file itself if hidden (.nomedia, .thumbnails...).
   return parts.every(p => !p.startsWith('.'));
 }

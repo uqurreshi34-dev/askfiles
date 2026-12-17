@@ -24,6 +24,9 @@ export type AiPlanText = {
   nothingToDo: string;
   /** No files to offer: says what plans can act on for now. */
   noFiles: string;
+  /** The Cleaner scan was not ready in time. */
+  scanning: string;
+  couldNotFinish: string;
 };
 
 const TEXT: Record<AppLang, AiPlanText> = {
@@ -40,6 +43,8 @@ const TEXT: Record<AppLang, AiPlanText> = {
     capped: n => `A plan covers at most ${n} files at a time. Approve this one, then ask again for the rest.`,
     dropped: n => `${n === 1 ? '1 suggestion was' : `${n} suggestions were`} left out to keep your files safe.`,
     nothingToDo: 'There is nothing to approve for this request.',
+    couldNotFinish: 'The plan could not be finished. The Activity log shows what changed.',
+    scanning: 'The Cleaner is still looking through your phone. Try again in a moment.',
     noFiles: 'For now, Ask AI can move or bin the files the Cleaner finds: WhatsApp and Telegram media, APKs, old downloads and old screenshots. None were found for this request.',
   },
   ar: {
@@ -55,6 +60,8 @@ const TEXT: Record<AppLang, AiPlanText> = {
     capped: n => `تشمل الخطة ${n} ملف كحد أقصى في كل مرة. وافق على هذه الخطة ثم اطلب الباقي.`,
     dropped: n => `${ar(n, 'استُبعد اقتراح واحد', 'استُبعد اقتراحان', `استُبعدت ${n} اقتراحات`, `استُبعد ${n} اقتراحاً`)} للحفاظ على أمان ملفاتك.`,
     nothingToDo: 'لا يوجد ما تتم الموافقة عليه لهذا الطلب.',
+    couldNotFinish: 'تعذّر إكمال الخطة. يعرض سجل النشاط ما تغيّر.',
+    scanning: 'لا يزال المنظّف يفحص هاتفك. حاول مرة أخرى بعد لحظة.',
     noFiles: 'حالياً يمكن لـ «اسأل الذكاء الاصطناعي» نقل الملفات التي يجدها المنظّف أو إرسالها إلى المهملات: وسائط WhatsApp وTelegram وملفات APK والتنزيلات القديمة ولقطات الشاشة القديمة. لم يُعثر على أي منها لهذا الطلب.',
   },
   hi: {
@@ -70,6 +77,8 @@ const TEXT: Record<AppLang, AiPlanText> = {
     capped: n => `एक प्लान में एक बार में ज़्यादा से ज़्यादा ${n} फ़ाइलें होती हैं। इसे मंज़ूर करें, फिर बाकी के लिए दोबारा पूछें।`,
     dropped: n => `आपकी फ़ाइलों की सुरक्षा के लिए ${n === 1 ? '1 सुझाव हटाया गया' : `${n} सुझाव हटाए गए`}।`,
     nothingToDo: 'इस अनुरोध के लिए मंज़ूर करने को कुछ नहीं है।',
+    couldNotFinish: 'प्लान पूरा नहीं हो सका। एक्टिविटी में देखें कि क्या बदला।',
+    scanning: 'क्लीनर अभी आपका फ़ोन देख रहा है। एक पल बाद फिर से कोशिश करें।',
     noFiles: 'अभी AI से पूछें क्लीनर को मिलने वाली फ़ाइलों को ही मूव कर सकता है या ट्रैश में भेज सकता है: WhatsApp और Telegram मीडिया, APK, पुराने डाउनलोड और पुराने स्क्रीनशॉट। इस अनुरोध के लिए ऐसी कोई फ़ाइल नहीं मिली।',
   },
 };

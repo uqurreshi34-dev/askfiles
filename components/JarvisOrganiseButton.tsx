@@ -99,6 +99,7 @@ export default function JarvisOrganiseButton({
       const details = [
         result.moved > 0 ? to.movedN(result.moved) : to.noneMoved,
         result.createdFolders.length > 0 ? to.createdN(result.createdFolders.length) : '',
+        result.renamed > 0 ? to.renamedN(result.renamed) : '',
         result.skipped > 0 ? to.skippedN(result.skipped) : '',
         result.failedFolders > 0 ? to.prepFailedN(result.failedFolders) : '',
         failed > 0 ? to.failedN(failed) : '',

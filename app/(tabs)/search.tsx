@@ -55,11 +55,17 @@ import { FREE_QUESTIONS, PRO_EXAMPLES, isFreeQuestion, STILL_READING } from '@/m
 import { recentActivity } from '@/modules/activityLog';
 import { storageChange } from '@/modules/storageTrend';
 import { arSpacing, arLs } from '@/utils/arabicText';
-import { ensureCleanerScan, isCleanerQuestion, CLEANER_PENDING, cleanerAiContext, splitCleanerTags, cleanerGroupsForQuestion, cleanerGroup, subscribeCleaner, cleanerCandidates } from '@/modules/cleanerStore';
+import { ensureCleanerScan, isCleanerQuestion, CLEANER_PENDING, cleanerAiContext, splitCleanerTags, cleanerGroupsForQuestion, cleanerGroup, subscribeCleaner, cleanerCandidates, runCleanerScan } from '@/modules/cleanerStore';
 import { cleanerText } from '@/modules/i18n/cleanerText';
 import { buildPlanFiles, checkPlan, isActionRequest, CheckedPlan } from '@/modules/aiPlan';
 import { aiPlanText } from '@/modules/i18n/aiPlanText';
 import AiPlanCard from '@/components/AiPlanCard';
+import { runMoves } from '@/modules/fileMoves';
+import { undoOrganisation, clearOrganisation } from '@/modules/organiseUndo';
+import { organiseText } from '@/modules/i18n/organiseText';
+
+/** Activity log source for everything Ask AI does. */
+const AI_SOURCE = 'Ask AI';
 
 type Mode = 'search' | 'ask' | 'smart';
 
@@ -106,7 +112,7 @@ Note: always quote the folder path provided in brackets exactly when stating whe
 
 export default function SearchScreen() {
   const { colors, dark } = useTheme();
-  const { moveToTrash } = useTrash();
+  const { moveToTrash, moveManyToTrash } = useTrash();
   const { width: SCREEN_WIDTH, height: SCREEN_HEIGHT } = useWindowDimensions();
   const [mode, setMode] = useState<Mode>('search');
   const [query, setQuery] = useState('');
@@ -122,6 +128,7 @@ export default function SearchScreen() {
   const [preparing, setPreparing] = useState(false);
   // A checked Ask AI plan waiting for approval, shown under the answer.
   const [plan, setPlan] = useState<CheckedPlan | null>(null);
+  const [planRunning, setPlanRunning] = useState(false);
   const router = useRouter();
   const lang = useLanguage();
   const tc = commonText(lang);
@@ -689,6 +696,11 @@ export default function SearchScreen() {
     } finally {
       setPreparing(false);
     }
+    if (!groups) {
+      // Not 'none found': the scan simply was not ready yet.
+      setLocalAnswer(aiPlanText(lang).scanning);
+      return;
+    }
     const { files, byId } = buildPlanFiles(cleanerCandidates(q, groups));
     if (!files.length) {
       setLocalAnswer(aiPlanText(lang).noFiles);
@@ -696,6 +708,75 @@ export default function SearchScreen() {
     }
     const raw = await askPlan(q, files);
     if (raw) setPlan(checkPlan(raw, byId));
+  }
+
+  /**
+   * Approve: the checked plan, and nothing else, is carried out. Moves go
+   * through the shared engine (folders made, never overwrites, logged,
+   * undoable); Trash goes through the normal Trash in one batch (logged,
+   * restorable). Nothing is ever deleted permanently here.
+   */
+  async function runPlan() {
+    if (!plan || planRunning) return;
+    setPlanRunning(true);
+    const tor = organiseText(lang);
+    try {
+      const moves: { uri: string; name: string; destinationDir: string }[] = [];
+      const trash: { uri: string; name: string }[] = [];
+      for (const a of plan.actions) {
+        if (a.action === 'move') moves.push({ uri: a.uri, name: a.name, destinationDir: a.destinationDir });
+        else trash.push({ uri: a.uri, name: a.name });
+      }
+
+      const moved = moves.length
+        ? await runMoves(moves, { source: AI_SOURCE, base: moves[0].destinationDir })
+        : null;
+      const trashed = trash.length ? (await moveManyToTrash(trash, AI_SOURCE)).size : 0;
+      const failed = (moved ? moved.failed : 0) + (trash.length - trashed);
+
+      const details = [
+        moved ? (moved.moved > 0 ? tor.movedN(moved.moved) : tor.noneMoved) : '',
+        moved && moved.createdFolders.length > 0 ? tor.createdN(moved.createdFolders.length) : '',
+        moved && moved.renamed > 0 ? tor.renamedN(moved.renamed) : '',
+        moved && moved.skipped > 0 ? tor.skippedN(moved.skipped) : '',
+        moved && moved.failedFolders > 0 ? tor.prepFailedN(moved.failedFolders) : '',
+        trashed > 0 ? tcl.trashedMsg(trashed) : '',
+        failed > 0 ? tor.failedN(failed) : '',
+      ].filter(Boolean).join(' ');
+
+      setPlan(null);
+      setLocalAnswer(details);
+      await Haptics.notificationAsync(
+        failed > 0 ? Haptics.NotificationFeedbackType.Warning : Haptics.NotificationFeedbackType.Success,
+      ).catch(() => {});
+
+      // The Cleaner and storage numbers changed; refresh them quietly.
+      runCleanerScan().catch(() => {});
+      void silentReload();
+
+      if (moved?.undoable) {
+        Alert.alert(ts.askFilesAi, details, [
+          {
+            text: tor.undo,
+            onPress: () => {
+              void (async () => {
+                const undone = await undoOrganisation();
+                setLocalAnswer(undone.summary);
+                runCleanerScan().catch(() => {});
+                void silentReload();
+              })();
+            },
+          },
+          // Clearing the record, as the organiser does, so an old move is
+          // never undone days later.
+          { text: tor.dismiss, style: 'cancel', onPress: () => { void clearOrganisation(); } },
+        ], { cancelable: false });
+      }
+    } catch {
+      setLocalAnswer(aiPlanText(lang).couldNotFinish);
+    } finally {
+      setPlanRunning(false);
+    }
   }
 
   async function openFile(name: string, uri: string) {
@@ -1145,8 +1226,9 @@ export default function SearchScreen() {
               {!localAnswer && plan && (
                 <AiPlanCard
                   plan={plan}
-                  canApprove={false}
-                  onApprove={() => {}}
+                  canApprove={!planRunning}
+                  running={planRunning}
+                  onApprove={runPlan}
                   onCancel={() => setPlan(null)}
                 />
               )}

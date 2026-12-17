@@ -106,7 +106,12 @@ export const CLEANER_PENDING =
   + 'Never say there is nothing to clean up; suggest opening the Cleaner to see what it finds.';
 
 /** Groups a question points at, best first, at most three. */
-export function cleanerGroupsForQuestion(question: string, list: CleanupGroup[] | null = groups): CleanupGroupId[] {
+export function cleanerGroupsForQuestion(
+  question: string,
+  list: CleanupGroup[] | null = groups,
+  /** False: only groups the question names, no 'biggest groups' fallback. */
+  generic = true,
+): CleanupGroupId[] {
   if (!list || !list.length) return [];
   const q = question.toLowerCase();
   const has = (key: keyof typeof WORDS) => WORDS[key].some(w => q.includes(w));
@@ -126,7 +131,7 @@ export function cleanerGroupsForQuestion(question: string, list: CleanupGroup[] 
   if (has('screenshot') && has('clean')) add('oldScreenshots');
   if (has('download') && has('clean')) add('oldDownloads');
   // A general clean-up question: the biggest groups (the list is largest first).
-  if (!picked.length && has('clean')) list.forEach(g => add(g.id));
+  if (generic && !picked.length && has('clean')) list.forEach(g => add(g.id));
   return picked.slice(0, 3);
 }
 
@@ -138,7 +143,10 @@ export function cleanerGroupsForQuestion(question: string, list: CleanupGroup[] 
  */
 export function cleanerCandidates(question: string, list: CleanupGroup[] | null = groups, cap = 300): Candidate[] {
   if (!list || !list.length) return [];
-  const ids = new Set<string>(cleanerGroupsForQuestion(question, list));
+  // Only groups the instruction names. 'Move my old images' names none, so
+  // every group is offered and the AI picks the images, rather than just
+  // the three biggest groups.
+  const ids = new Set<string>(cleanerGroupsForQuestion(question, list, false));
   const chosen = ids.size ? list.filter(g => ids.has(g.id)) : list;
   const out: Candidate[] = [];
   const longest = chosen.reduce((m, g) => Math.max(m, g.files.length), 0);

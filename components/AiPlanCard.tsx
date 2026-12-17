@@ -7,7 +7,7 @@
  * renders 20 rows until the user asks for the rest.
  */
 import React, { memo, useMemo, useState } from 'react';
-import { View, Text, TouchableOpacity, StyleSheet } from 'react-native';
+import { View, Text, TouchableOpacity, StyleSheet, ActivityIndicator } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useTheme } from '@/hooks/useTheme';
 import { useLanguage } from '@/modules/appLanguage';
@@ -24,6 +24,8 @@ type Props = {
   onCancel: () => void;
   /** False while the plan is running, or before running is available. */
   canApprove: boolean;
+  /** True while the approved plan is being carried out. */
+  running?: boolean;
 };
 
 const Row = memo(function Row({ action, trashLabel }: { action: SafeAction; trashLabel: string }) {
@@ -41,15 +43,20 @@ const Row = memo(function Row({ action, trashLabel }: { action: SafeAction; tras
         <Text style={[styles.name, { color: colors.textPrimary }]} numberOfLines={1} ellipsizeMode="middle">
           {action.name}
         </Text>
-        <Text style={[styles.dest, { color: colors.textMuted }]} numberOfLines={2}>
-          {action.from} → {isTrash ? trashLabel : action.folder}
+        {/* Two lines, each shortened in the middle: a long WhatsApp path
+            must never push the destination out of sight. */}
+        <Text style={[styles.dest, { color: colors.textMuted }]} numberOfLines={1} ellipsizeMode="middle">
+          {action.from}
+        </Text>
+        <Text style={[styles.dest, { color: colors.textSecondary }]} numberOfLines={1} ellipsizeMode="middle">
+          → {isTrash ? trashLabel : action.folder}
         </Text>
       </View>
     </View>
   );
 });
 
-export default function AiPlanCard({ plan, onApprove, onCancel, canApprove }: Props) {
+export default function AiPlanCard({ plan, onApprove, onCancel, canApprove, running = false }: Props) {
   const { colors } = useTheme();
   const lang = useLanguage();
   const t = aiPlanText(lang);
@@ -102,8 +109,9 @@ export default function AiPlanCard({ plan, onApprove, onCancel, canApprove }: Pr
 
       <View style={styles.buttons}>
         <TouchableOpacity
-          style={[styles.button, { backgroundColor: colors.background }]}
+          style={[styles.button, { backgroundColor: colors.background, opacity: running ? 0.4 : 1 }]}
           onPress={onCancel}
+          disabled={running}
         >
           <Text style={[styles.buttonText, { color: colors.textSecondary }]}>{t.cancel}</Text>
         </TouchableOpacity>
@@ -112,7 +120,9 @@ export default function AiPlanCard({ plan, onApprove, onCancel, canApprove }: Pr
           onPress={onApprove}
           disabled={!canApprove}
         >
-          <Text style={[styles.buttonText, { color: '#fff' }]}>{t.approve}</Text>
+          {running
+            ? <ActivityIndicator size="small" color="#fff" />
+            : <Text style={[styles.buttonText, { color: '#fff' }]}>{t.approve}</Text>}
         </TouchableOpacity>
       </View>
     </View>
