@@ -50,7 +50,24 @@ export type SafeAction =
   | { action: 'move'; id: string; uri: string; name: string; from: string; destinationDir: string; folder: string }
   | { action: 'trash'; id: string; uri: string; name: string; from: string };
 
-export type CheckedPlan = { summary: string; actions: SafeAction[]; dropped: number };
+/**
+ * dropped: unsafe or invalid actions left out.
+ * mismatched: actions of a kind the user did not ask for (a Trash in reply to
+ * 'move', or a move in reply to 'bin'). Any mismatch means the plan is not
+ * trusted at all: the screen throws it away rather than show part of it.
+ */
+export type CheckedPlan = {
+  summary: string; actions: SafeAction[]; dropped: number; mismatched: number;
+  /**
+   * Moves to a folder the user never named. The AI may not choose a folder:
+   * every folder in a move's destination must be in the user's own words.
+   * Any guess means the whole plan is thrown away, like a mismatch.
+   */
+  guessed: number;
+};
+
+/** What the user asked for, from their own words. 'any' when unclear or both. */
+export type Intent = 'move' | 'trash' | 'any';
 
 function toPlainPath(uri: string): string {
   const raw = uri.startsWith('file://') ? uri.slice(7) : uri;
@@ -171,9 +188,21 @@ export function buildPlanFiles(candidates: Candidate[]): {
 }
 
 /** The backend's plan, checked again against what this phone offered. */
+/** True when every folder after the storage name appears in the user's words. */
+export function folderNamedByUser(folder: string, instruction: string): boolean {
+  const words = instruction.toLowerCase();
+  const parts = folder.split('/').slice(1).filter(Boolean);
+  // A move to the bare top of storage names no folder at all: not allowed.
+  if (parts.length === 0) return false;
+  return parts.every(p => words.includes(p.toLowerCase()));
+}
+
 export function checkPlan(
   plan: unknown,
   byId: Map<string, Candidate & { path: string }>,
+  intent: Intent = 'any',
+  /** The user's own words. When given, every move folder must come from them. */
+  instruction?: string,
 ): CheckedPlan {
   const data = plan && typeof plan === 'object' ? (plan as Record<string, unknown>) : {};
   const summary = typeof data.summary === 'string' ? data.summary.slice(0, 500) : '';
@@ -182,6 +211,8 @@ export function checkPlan(
   const actions: SafeAction[] = [];
   const used = new Set<string>();
   let dropped = 0;
+  let mismatched = 0;
+  let guessed = 0;
 
   for (const raw of list) {
     const a = raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : null;
@@ -189,6 +220,10 @@ export function checkPlan(
     const file = ID.test(id) ? byId.get(id) : undefined;
     if (actions.length >= MAX_ACTIONS || !a || !file || used.has(id)) {
       dropped++;
+      continue;
+    }
+    if ((a.action === 'trash' && intent === 'move') || (a.action === 'move' && intent === 'trash')) {
+      mismatched++;
       continue;
     }
     if (a.action === 'trash') {
@@ -200,9 +235,14 @@ export function checkPlan(
         dropped++;
         continue;
       }
+      const readable = readableFolderOf(`${dir}/${file.name}`);
+      if (instruction !== undefined && !folderNamedByUser(readable, instruction)) {
+        guessed++;
+        continue;
+      }
       actions.push({
         action: 'move', id, uri: file.uri, name: file.name, from: readableFolderOf(file.path),
-        destinationDir: dir, folder: readableFolderOf(`${dir}/${file.name}`),
+        destinationDir: dir, folder: readable,
       });
     } else {
       dropped++;
@@ -211,10 +251,49 @@ export function checkPlan(
     used.add(id);
   }
 
-  return { summary, actions, dropped };
+  return { summary, actions, dropped, mismatched, guessed };
 }
 
 // ── Telling an instruction from a question ─────────────────────────────────
+
+const TRASH_EN = /\b(bin|trash|delete|remove|get rid of|throw (?:away|out))\b/i;
+const TRASH_WORDS = ['احذف', 'امسح', 'أزل', 'تخلص', 'ارم', 'المهملات', 'डिलीट', 'हटा', 'मिटा', 'ट्रैश', 'फेंक'];
+const MOVE_EN = /\b(move|put|into (?:a |the )?folder|to (?:a |the )?folder)\b/i;
+// Verbs only: 'folder' alone is not a move ('bin the files in my Download folder').
+const MOVE_WORDS = ['انقل', 'ضع', 'मूव', 'ले जा', 'रख'];
+
+const DEST_EN = /\b(into|to|in|folder|called|named)\b/i;
+// Short words only count on their own: 'في' (in) is also the start of
+// 'فيديوهات' (videos), which made 'move my WhatsApp videos' look like it
+// named a destination.
+const DEST_TOKENS = new Set(['إلى', 'الى', 'في', 'में']);
+const DEST_WORDS = ['مجلد', 'باسم', 'اسمه', 'फ़ोल्डर', 'फोल्डर'];
+
+/**
+ * True when a move request says where to: 'into', 'to', 'in', 'folder',
+ * 'called'... in any of the three languages. 'Move my WhatsApp videos' says
+ * nowhere, and is refused before anything is sent: the AI never picks one.
+ */
+export function namesDestination(text: string): boolean {
+  const q = text.toLowerCase();
+  return DEST_EN.test(text)
+    || DEST_WORDS.some(w => q.includes(w))
+    || q.split(/\s+/).some(t => DEST_TOKENS.has(t));
+}
+
+/**
+ * Which action the user's words ask for. A plan may only contain that one:
+ * the model once answered 'move my videos into adeeb' with a Trash plan.
+ * Words for both (or neither) give 'any', and the user still approves.
+ */
+export function intentOf(text: string): Intent {
+  const q = text.toLowerCase();
+  const trash = TRASH_EN.test(text) || TRASH_WORDS.some(w => q.includes(w));
+  const move = MOVE_EN.test(text) || MOVE_WORDS.some(w => q.includes(w));
+  if (trash && !move) return 'trash';
+  if (move && !trash) return 'move';
+  return 'any';
+}
 
 const ACTION_EN = /\b(move|put|bin|trash|delete|remove|get rid of|send)\b/i;
 const ACTION_WORDS = [

@@ -101,8 +101,8 @@ test('tricky plans only ever shrink', () => {
 
 test('a missing or broken plan is just empty', () => {
   const { byId } = buildPlanFiles(candidates);
-  assert.deepEqual(checkPlan(null, byId), { summary: '', actions: [], dropped: 0 });
-  assert.deepEqual(checkPlan({ actions: 'all' }, byId), { summary: '', actions: [], dropped: 0 });
+  assert.deepEqual(checkPlan(null, byId), { summary: '', actions: [], dropped: 0, mismatched: 0, guessed: 0 });
+  assert.deepEqual(checkPlan({ actions: 'all' }, byId), { summary: '', actions: [], dropped: 0, mismatched: 0, guessed: 0 });
 });
 
 test('the action cap holds, and large plans stay fast', () => {
@@ -149,4 +149,73 @@ test('WhatsApp and Telegram media can be offered, the rest of Android/ cannot', 
   // Offered from WhatsApp, but never moved back into Android/.
   assert.equal(destinationFor('Internal storage/Android/media/com.whatsapp', ok[0]), null);
   assert.equal(destinationFor('Internal storage/WA images', ok[0]), `${IN}/WA images`);
+});
+
+test('the exact failure: a move request answered with Trash is caught', async () => {
+  const { intentOf } = await import('../modules/aiPlan.ts');
+  const { byId } = buildPlanFiles(candidates);
+  const plan = { summary: 'This will send them to Trash.', actions: [
+    { action: 'trash', id: 'f1' }, { action: 'trash', id: 'f2' } ] };
+  const out = checkPlan(plan, byId, intentOf('Move my whatsapp videos into a folder called adeeb'));
+  assert.equal(out.actions.length, 0);
+  assert.equal(out.mismatched, 2);
+  // And the other way round.
+  const moves = { actions: [{ action: 'move', id: 'f1', folder: 'Internal storage/x' }] };
+  assert.equal(checkPlan(moves, byId, intentOf('Bin all APK files')).mismatched, 1);
+});
+
+test('intent is read in all three languages', async () => {
+  const { intentOf } = await import('../modules/aiPlan.ts');
+  const cases = [
+    ['Move my whatsapp videos into a folder called adeeb', 'move'],
+    ['put my screenshots in Old', 'move'],
+    ['Bin all APK files', 'trash'],
+    ['delete my old downloads', 'trash'],
+    ['Can you get rid of my WhatsApp documents?', 'trash'],
+    ['انقل لقطات الشاشة القديمة إلى مجلد تجربة', 'move'],
+    ['احذف ملفات APK', 'trash'],
+    ['पुराने स्क्रीनशॉट Test4 फ़ोल्डर में मूव करो', 'move'],
+    ['सारी APK फ़ाइलें हटा दो', 'trash'],
+    ['move the apks to the bin', 'any'],
+  ];
+  for (const [text, want] of cases) assert.equal(intentOf(text), want, text);
+});
+
+test('the AI may never choose a folder: every folder must be in the user\'s words', async () => {
+  const { folderNamedByUser } = await import('../modules/aiPlan.ts');
+  assert.equal(folderNamedByUser('Internal storage/adeeb', 'Move my whatsapp videos into a folder called Adeeb'), true);
+  assert.equal(folderNamedByUser('Internal storage/Pictures/Old', 'move them into Old in pictures'), true);
+  assert.equal(folderNamedByUser('Internal storage/تجربة', 'انقل لقطات الشاشة إلى مجلد اسمه تجربة'), true);
+  assert.equal(folderNamedByUser('Internal storage/WhatsApp videos', 'Move my whatsapp videos'), true, 'words present');
+  assert.equal(folderNamedByUser('Internal storage/Videos', 'Move my whatsapp clips somewhere'), false);
+  assert.equal(folderNamedByUser('Internal storage', 'Move my whatsapp videos'), false, 'top of storage names no folder');
+  assert.equal(folderNamedByUser('Internal storage/Pictures/Old', 'move them into Old'), false, 'Pictures was guessed');
+
+  const { byId } = buildPlanFiles(candidates);
+  const plan = { actions: [{ action: 'move', id: 'f1', folder: 'Internal storage/Videos' }] };
+  const out = checkPlan(plan, byId, 'move', 'Move my screenshots');
+  assert.equal(out.guessed, 1);
+  assert.equal(out.actions.length, 0);
+  const ok = checkPlan({ actions: [{ action: 'move', id: 'f1', folder: 'Internal storage/Old shots' }] },
+    byId, 'move', 'move my screenshots into a folder called old shots');
+  assert.equal(ok.guessed, 0);
+  assert.equal(ok.actions.length, 1);
+});
+
+test('a move that says nowhere is refused before anything is sent', async () => {
+  const { namesDestination } = await import('../modules/aiPlan.ts');
+  for (const no of ['Move my whatsapp videos', 'move my WhatsApp images', 'انقل فيديوهات واتساب', 'मेरे WhatsApp वीडियो मूव करो']) {
+    assert.equal(namesDestination(no), false, no);
+  }
+  for (const yes of ['Move my whatsapp videos into a folder called adeeb', 'move my screenshots to Old',
+    'انقل لقطات الشاشة إلى مجلد تجربة', 'पुराने स्क्रीनशॉट Test4 फ़ोल्डर में मूव करो']) {
+    assert.equal(namesDestination(yes), true, yes);
+  }
+});
+
+test('a folder mentioned in a bin request is still a bin request', async () => {
+  const { intentOf } = await import('../modules/aiPlan.ts');
+  assert.equal(intentOf('bin the files in my Download folder'), 'trash');
+  assert.equal(intentOf('احذف الملفات في مجلد التنزيلات'), 'trash');
+  assert.equal(intentOf('Download फ़ोल्डर की APK फ़ाइलें डिलीट करो'), 'trash');
 });

@@ -57,7 +57,7 @@ import { storageChange } from '@/modules/storageTrend';
 import { arSpacing, arLs } from '@/utils/arabicText';
 import { ensureCleanerScan, isCleanerQuestion, CLEANER_PENDING, cleanerAiContext, splitCleanerTags, cleanerGroupsForQuestion, cleanerGroup, subscribeCleaner, cleanerCandidates, runCleanerScan } from '@/modules/cleanerStore';
 import { cleanerText } from '@/modules/i18n/cleanerText';
-import { buildPlanFiles, checkPlan, isActionRequest, CheckedPlan } from '@/modules/aiPlan';
+import { buildPlanFiles, checkPlan, isActionRequest, intentOf, namesDestination, CheckedPlan } from '@/modules/aiPlan';
 import { aiPlanText } from '@/modules/i18n/aiPlanText';
 import AiPlanCard from '@/components/AiPlanCard';
 import { runMoves } from '@/modules/fileMoves';
@@ -685,6 +685,17 @@ export default function SearchScreen() {
 
   async function handlePlan(q: string) {
     if (preparing) return;
+    // The AI never chooses the action: the user's words must say move or bin.
+    const intent = intentOf(q);
+    if (intent === 'any') {
+      setLocalAnswer(aiPlanText(lang).whichAction);
+      return;
+    }
+    // A move must say where. The AI never picks a folder for the user.
+    if (intent === 'move' && !namesDestination(q)) {
+      setLocalAnswer(aiPlanText(lang).needFolder);
+      return;
+    }
     setAskedQuestion('');
     setPreparing(true);
     let groups: Awaited<ReturnType<typeof ensureCleanerScan>> | null = null;
@@ -707,7 +718,20 @@ export default function SearchScreen() {
       return;
     }
     const raw = await askPlan(q, files);
-    if (raw) setPlan(checkPlan(raw, byId));
+    if (!raw) return;
+    const checked = checkPlan(raw, byId, intent, q);
+    if (checked.guessed > 0) {
+      // It picked a folder the user never named. Not trusted: nothing shown.
+      setLocalAnswer(aiPlanText(lang).needFolder);
+      return;
+    }
+    if (checked.mismatched > 0) {
+      // It tried to do something other than what was asked (a Trash for a
+      // move). Not trusted at all: nothing is shown, nothing can run.
+      setLocalAnswer(aiPlanText(lang).mismatch);
+      return;
+    }
+    setPlan(checked);
   }
 
   /**
