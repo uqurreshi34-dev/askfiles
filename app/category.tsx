@@ -1,5 +1,7 @@
 import { copyFileStream, moveFileStream, addCopyProgressListener, shareFileViaWifi, WIFI_NO_NETWORK, checkDuplicates, batchRename, readTextPreview, readDocxPreview } from 'file-reader';
 import { recordActivity, readableFolder } from '@/modules/activityLog';
+import { withKeptExtension, isCaseOnlyChange } from '@/modules/fileNames';
+import { renamePath } from '@/modules/renamePath';
 import React, { useState, useEffect, useRef, useMemo, useCallback } from 'react';
 import { StyleSheet, Text, View, FlatList, TouchableOpacity, Image, ActivityIndicator, Modal, Animated, Pressable, Alert, TextInput, KeyboardAvoidingView, Platform, InteractionManager, useWindowDimensions, ScrollView, StatusBar, BackHandler, Keyboard } from 'react-native';
 import Clipboard from '@react-native-clipboard/clipboard';
@@ -415,21 +417,26 @@ async function handleSsInfo() {
     setRenaming(true);
     const uri = selectedItem.uri.endsWith('/') ? selectedItem.uri.slice(0, -1) : selectedItem.uri;
     const parentPath = uri.substring(0, uri.lastIndexOf('/') + 1);
-    const newUri = parentPath + renameValue.trim();
+    // No extension typed: the file keeps its own (modules/fileNames).
+    const newName = withKeptExtension(renameValue, selectedItem.name, false);
+    const newUri = parentPath + newName;
     const oldUri = selectedItem.uri;
-    const newName = renameValue.trim();
     try {
       const invalidChars = /[*\/\\:?"<>|]/;
       if (invalidChars.test(newName)) {
         Alert.alert(tf.invalidName, 'File names cannot contain: * / \\ : ? " < > |');
         return;
       }
-      const destExists = await RNFS.exists(toPath(newUri));
-      if (destExists) {
+      if (newName === selectedItem.name) {
+        closeSheet();
+        return;
+      }
+      // A change of capitals only is this same file, not a clash.
+      if (!isCaseOnlyChange(selectedItem.name, newName) && await RNFS.exists(toPath(newUri))) {
         Alert.alert(tf.nameTaken, tf.fileNamedExistsFolder(newName));
         return;
       }
-      await RNFS.moveFile(toPath(oldUri), toPath(newUri));
+      await renamePath(toPath(oldUri), toPath(newUri));
       await syncPathReferences(oldUri, newUri, newName);
       // Logging a file rename
       await recordActivity({
@@ -638,8 +645,10 @@ async function handleSsInfo() {
     // selection don't overwrite each other. Seed with what's already in the
     // destination (unless replacing) so we don't clobber existing files either.
     const claimed = new Set<string>();
+    const nextIndex = new Map<string, number>();
     if (dupeAction.current !== 'replace') {
-      existingPaths.forEach(p => claimed.add(p.substring(p.lastIndexOf('/') + 1)));
+      // Lower-cased: shared storage treats IMG.jpg and img.jpg as one name.
+      existingPaths.forEach(p => claimed.add(p.substring(p.lastIndexOf('/') + 1).toLowerCase()));
     }
     const finalNames = new Map<string, string>();   // file.uri -> final name
     for (const f of files) {
@@ -647,9 +656,9 @@ async function handleSsInfo() {
       if (skipThis) continue;                        // skipped files need no name
       if (dupeAction.current === 'replace' && existingSet.has(toPath(destDir + f.name))) {
         finalNames.set(f.uri, f.name);               // deliberate overwrite of existing
-        claimed.add(f.name);
+        claimed.add(f.name.toLowerCase());
       } else {
-        finalNames.set(f.uri, uniqueName(f.name, claimed));
+        finalNames.set(f.uri, uniqueName(f.name, claimed, nextIndex));
       }
     }
 

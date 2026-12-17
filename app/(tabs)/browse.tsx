@@ -37,6 +37,8 @@ import { ExpoSpeechRecognitionModule, useSpeechRecognitionEvent } from 'expo-spe
 import { useBookmarks, addBookmark, removeBookmark, isBookmarkedSync } from '@/hooks/useBookmarks';
 import { batchRename } from 'file-reader';
 import { recordActivity, readableFolder } from '@/modules/activityLog';
+import { withKeptExtension, isCaseOnlyChange } from '@/modules/fileNames';
+import { renamePath } from '@/modules/renamePath';
 import { getMediaInfo } from 'media-store';
 import FileDetailsModal from '@/components/FileDetailsModal';
 import { useBottomSheet } from '@/hooks/useBottomSheet';
@@ -1306,25 +1308,31 @@ export default function BrowseScreen() {
     setRenaming(true);
     const uri = selectedItem.uri.endsWith('/') ? selectedItem.uri.slice(0, -1) : selectedItem.uri;
     const parentPath = uri.substring(0, uri.lastIndexOf('/') + 1);
-    const newUri = parentPath + renameValue.trim();
+    // No extension typed: the file keeps its own (modules/fileNames).
+    const newName = withKeptExtension(renameValue, selectedItem.name, !!selectedItem.isDirectory);
+    const newUri = parentPath + newName;
     const oldUri = selectedItem.uri;
     try {
       const invalidChars = /[*\/\\:?"<>|]/;
-      if (invalidChars.test(renameValue.trim())) {
+      if (invalidChars.test(newName)) {
         Alert.alert(tf.invalidName, tf.fileNameChars);
         return;
       }
-      const destExists = await RNFS.exists(toPath(newUri));
-      if (destExists) {
-        Alert.alert(tf.nameTaken, tf.fileNamedExistsFolder(renameValue.trim()));
+      if (newName === selectedItem.name) {
+        closeSheet();
         return;
       }
-      await RNFS.moveFile(toPath(oldUri), toPath(newUri));
-      await syncPathReferences(oldUri, newUri, renameValue.trim());
+      // A change of capitals only is this same file, not a clash.
+      if (!isCaseOnlyChange(selectedItem.name, newName) && await RNFS.exists(toPath(newUri))) {
+        Alert.alert(tf.nameTaken, tf.fileNamedExistsFolder(newName));
+        return;
+      }
+      await renamePath(toPath(oldUri), toPath(newUri));
+      await syncPathReferences(oldUri, newUri, newName);
       await recordActivity({
         action: 'renamed',
         name: oldUri.slice(oldUri.lastIndexOf('/') + 1),
-        newName: renameValue.trim(),
+        newName,
         to: readableFolder(newUri),
         source: 'Browse',
       });
@@ -1400,8 +1408,10 @@ export default function BrowseScreen() {
     }
 
     const claimed = new Set<string>();
+    const nextIndex = new Map<string, number>();
     if (dupeAction.current !== 'replace') {
-      existingPaths.forEach(p => claimed.add(p.substring(p.lastIndexOf('/') + 1)));
+      // Lower-cased: shared storage treats IMG.jpg and img.jpg as one name.
+      existingPaths.forEach(p => claimed.add(p.substring(p.lastIndexOf('/') + 1).toLowerCase()));
     }
     const finalNames = new Map<string, string>();
     for (const f of files) {
@@ -1409,9 +1419,9 @@ export default function BrowseScreen() {
       if (skipThis) continue;
       if (dupeAction.current === 'replace' && existingSet.has(toPath(destDir + f.name))) {
         finalNames.set(f.uri, f.name);
-        claimed.add(f.name);
+        claimed.add(f.name.toLowerCase());
       } else {
-        finalNames.set(f.uri, uniqueName(f.name, claimed));
+        finalNames.set(f.uri, uniqueName(f.name, claimed, nextIndex));
       }
     }
 

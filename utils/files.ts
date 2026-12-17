@@ -115,18 +115,26 @@ export function getMimeType(name: string): string {
   // Returns a unique filename against a set of already-claimed names.
 // "report.pdf" -> "report (1).pdf" -> "report (2).pdf"
 // Dotfiles and extensionless names are handled: ".gitignore" -> ".gitignore (1)"
-export function uniqueName(name: string, claimed: Set<string>): string {
-  if (!claimed.has(name)) { claimed.add(name); return name; }
+//
+// claimed holds LOWER-CASED names: shared storage (Internal storage, SD
+// cards) treats IMG.jpg and img.jpg as one file, so they must clash here
+// too. Add to it with .toLowerCase(). The returned name keeps its capitals.
+// next remembers where the '(n)' search got to for each name, so many
+// files with one name cost one step each, not a growing search.
+export function uniqueName(name: string, claimed: Set<string>, next?: Map<string, number>): string {
+  const key = name.toLowerCase();
+  if (!claimed.has(key)) { claimed.add(key); return name; }
   const dot = name.lastIndexOf('.');
   const base = dot > 0 ? name.slice(0, dot) : name;
   const ext = dot > 0 ? name.slice(dot) : '';
-  let n = 1;
+  let n = next?.get(key) ?? 1;
   let candidate = `${base} (${n})${ext}`;
-  while (claimed.has(candidate)) {
+  while (claimed.has(candidate.toLowerCase())) {
     n++;
     candidate = `${base} (${n})${ext}`;
   }
-  claimed.add(candidate);
+  next?.set(key, n + 1);
+  claimed.add(candidate.toLowerCase());
   return candidate;
 }
 
